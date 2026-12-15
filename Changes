@@ -1,3 +1,15 @@
+Wasocaml
+--------
+
+- #1: Fix wrong results in the Wasm backend, complete its runtime, and add
+  Wasm regression tests and continuous integration. `WASM=0` builds native
+  code only and `WASM_OPT` runs wasm-opt on the linked program.
+  (David Sancho Moreno)
+
+- #1: Backport strict C prototypes from OCaml 4.14.2, so that the runtime
+  builds with compilers that default to C23, such as GCC 15.
+  (upstream #11763, #11759, #11764, #11861, #12509 and #12577)
+
 OCaml 4.14 maintenance branch
 -----------------------------
 

@@ -3331,16 +3331,12 @@ middle_end/convert_primitives.cmi : \
     lambda/lambda.cmi \
     middle_end/clambda_primitives.cmi
 middle_end/internal_variable_names.cmo : \
-    parsing/location.cmi \
     lambda/lambda.cmi \
     utils/int_replace_polymorphic_compare.cmi \
-    lambda/debuginfo.cmi \
     middle_end/internal_variable_names.cmi
 middle_end/internal_variable_names.cmx : \
-    parsing/location.cmx \
     lambda/lambda.cmx \
     utils/int_replace_polymorphic_compare.cmx \
-    lambda/debuginfo.cmx \
     middle_end/internal_variable_names.cmi
 middle_end/internal_variable_names.cmi : \
     lambda/lambda.cmi
@@ -3869,10 +3865,12 @@ lambda/translprim.cmi : \
 wasm/block_repr.cmo : \
     wasm/wstate.cmo \
     wasm/wmodule.cmo \
+    utils/misc.cmi \
     wasm/block_repr.cmi
 wasm/block_repr.cmx : \
     wasm/wstate.cmx \
     wasm/wmodule.cmx \
+    utils/misc.cmx \
     wasm/block_repr.cmi
 wasm/block_repr.cmi : \
     wasm/wmodule.cmo
@@ -3904,6 +3902,7 @@ wasm/emit_wat.cmo : \
     middle_end/compilenv.cmi \
     middle_end/compilation_unit.cmi \
     middle_end/flambda/base_types/closure_id.cmi \
+    utils/clflags.cmi \
     middle_end/clambda_primitives.cmi \
     wasm/block_repr.cmi \
     middle_end/flambda/allocated_const.cmi \
@@ -3936,6 +3935,7 @@ wasm/emit_wat.cmx : \
     middle_end/compilenv.cmx \
     middle_end/compilation_unit.cmx \
     middle_end/flambda/base_types/closure_id.cmx \
+    utils/clflags.cmx \
     middle_end/clambda_primitives.cmx \
     wasm/block_repr.cmx \
     middle_end/flambda/allocated_const.cmx \
@@ -3947,15 +3947,19 @@ wasm/link_wat.cmo : \
     wasm/wstate.cmo \
     wasm/wat.cmo \
     utils/misc.cmi \
-    wasm/emit_wat.cmi \
+    parsing/location.cmi \
     utils/config.cmi \
+    utils/clflags.cmi \
+    utils/ccomp.cmi \
     wasm/link_wat.cmi
 wasm/link_wat.cmx : \
     wasm/wstate.cmx \
     wasm/wat.cmx \
     utils/misc.cmx \
-    wasm/emit_wat.cmx \
+    parsing/location.cmx \
     utils/config.cmx \
+    utils/clflags.cmx \
+    utils/ccomp.cmx \
     wasm/link_wat.cmi
 wasm/link_wat.cmi : \
     wasm/wat.cmo
@@ -3997,11 +4001,9 @@ wasm/wat.cmx : \
     wasm/wexpr.cmx
 wasm/wexpr.cmo : \
     wasm/wtype.cmo \
-    wasm/wstate.cmo \
     wasm/wident.cmo
 wasm/wexpr.cmx : \
     wasm/wtype.cmx \
-    wasm/wstate.cmx \
     wasm/wident.cmx
 wasm/wident.cmo : \
     middle_end/variable.cmi \
@@ -4035,11 +4037,13 @@ wasm/wstate.cmo : \
     wasm/wtype.cmo \
     middle_end/symbol.cmi \
     typing/primitive.cmi \
+    utils/config.cmi \
     middle_end/flambda/base_types/closure_id.cmi
 wasm/wstate.cmx : \
     wasm/wtype.cmx \
     middle_end/symbol.cmx \
     typing/primitive.cmx \
+    utils/config.cmx \
     middle_end/flambda/base_types/closure_id.cmx
 wasm/wtype.cmo : \
     middle_end/flambda/base_types/set_of_closures_id.cmi
@@ -4337,6 +4341,7 @@ middle_end/flambda/closure_conversion.cmo : \
     middle_end/symbol.cmi \
     middle_end/flambda/base_types/static_exception.cmi \
     lambda/simplif.cmi \
+    typing/primitive.cmi \
     typing/predef.cmi \
     middle_end/flambda/parameter.cmi \
     utils/numbers.cmi \
@@ -4367,6 +4372,7 @@ middle_end/flambda/closure_conversion.cmx : \
     middle_end/symbol.cmx \
     middle_end/flambda/base_types/static_exception.cmx \
     lambda/simplif.cmx \
+    typing/primitive.cmx \
     typing/predef.cmx \
     middle_end/flambda/parameter.cmx \
     utils/numbers.cmx \

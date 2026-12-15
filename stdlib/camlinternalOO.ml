@@ -64,7 +64,8 @@ let _ = [DummyA; DummyB; DummyC 0] (* to avoid warnings *)
 
 type obj = t array
 let get_field (obj : obj) n : t = Obj.obj (Obj.field (Obj.repr obj) n)
-let set_field (obj : obj) n (x : t) = Obj.set_field (Obj.repr obj) n (Obj.repr x)
+let set_field (obj : obj) n (x : t) =
+  Obj.set_field (Obj.repr obj) n (Obj.repr x)
 
 let array_of_block (b : 'a array) : 'a array =
   let b = Obj.repr b in
