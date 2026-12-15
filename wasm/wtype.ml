@@ -38,9 +38,6 @@ module Var = struct
     | Gen_closure of { arity : int }
     | Env
     | Block of { size : int }
-    | BlockFloat of { size : int }
-    (* This may not work, it is not always possible to distinghuish float
-       blocks from float array. This should probaly be replaced by FloatArray *)
     | Set_of_closures of Set_of_closures_id.t
     | Gen_block
     | I31
@@ -65,7 +62,6 @@ module Var = struct
         (C_import_atom.name_of_atoms params)
         (C_import_atom.name_of_atoms results)
     | Block { size } -> Format.asprintf "$Block_%i" size
-    | BlockFloat { size } -> Format.asprintf "$BlockFloat_%i" size
     | Gen_block -> Format.asprintf "$Gen_block"
     | Closure { arity; fields } -> Format.asprintf "$Closure_%i_%i" arity fields
     | Gen_closure { arity } -> Format.asprintf "$Gen_closure_%i" arity

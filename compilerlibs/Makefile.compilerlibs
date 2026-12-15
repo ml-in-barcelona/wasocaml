@@ -140,8 +140,7 @@ LAMBDA = \
   lambda/runtimedef.cmo
 LAMBDA_CMI =
 
-WASM = \
-  wasm/wstate.cmo \
+WASM_MODULES = \
   wasm/wtype.cmo \
   wasm/wident.cmo \
   wasm/wexpr.cmo \
@@ -308,7 +307,7 @@ MIDDLE_END_FLAMBDA = \
   middle_end/flambda/closure_offsets.cmo \
   middle_end/flambda/un_anf.cmo \
   middle_end/flambda/flambda_to_clambda.cmo \
-  $(WASM) \
+  $(WASM_MODULES) \
   middle_end/flambda/flambda_middle_end.cmo
 MIDDLE_END_FLAMBDA_CMI = \
   middle_end/flambda/inlining_decision_intf.cmi \
@@ -349,6 +348,7 @@ MIDDLE_END = \
   middle_end/flambda/effect_analysis.cmo \
   middle_end/flambda/inlining_cost.cmo \
   middle_end/flambda/simple_value_approx.cmo \
+  wasm/wstate.cmo \
   wasm/wasm_closure_offsets.cmo \
   middle_end/flambda/export_info.cmo \
   middle_end/flambda/export_info_for_pack.cmo \

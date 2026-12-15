@@ -332,6 +332,14 @@ let call_linker file_list startup_file output_name =
 
 (* Main entry point *)
 
+let link_wasm units_tolink output_name =
+  let wasm_contents ((ui : Cmx_format.unit_infos), _, _) =
+    match ui.ui_export_info with
+    | Flambda { wasm_contents; _ } -> (ui.ui_name, wasm_contents)
+    | Clambda _ -> (ui.ui_name, None)
+  in
+  Link_wat.link (List.map wasm_contents units_tolink) ~output:output_name
+
 let link ~ppf_dump objfiles output_name =
   Profile.record_call output_name (fun () ->
     let stdlib = "stdlib.cmxa" in
@@ -351,22 +359,6 @@ let link ~ppf_dump objfiles output_name =
       (fun (info, file_name, crc) -> check_consistency file_name info crc)
       units_tolink;
     let crc_interfaces = extract_crc_interfaces () in
-    let () =
-      let fl_export =
-        List.filter_map (fun ((ui:Cmx_format.unit_infos), name, _) ->
-          if false then Format.eprintf "name %s ui_name %s@." name ui.ui_name;
-            match ui.ui_export_info with
-            | Clambda _ -> None
-            | Flambda e ->
-                match e.wasm_contents with
-                | None ->
-                    Format.eprintf "No contents@.";
-                    None
-                | Some w -> Some (ui.ui_name, w))
-          units_tolink
-      in
-      Link_wat.link fl_export ~output:output_name;
-    in
     Clflags.ccobjs := !Clflags.ccobjs @ !lib_ccobjs;
     Clflags.all_ccopts := !lib_ccopts @ !Clflags.all_ccopts;
                                                  (* put user's opts first *)
@@ -381,9 +373,12 @@ let link ~ppf_dump objfiles output_name =
       (fun () -> make_startup_file ~ppf_dump units_tolink ~crc_interfaces);
     Misc.try_finally
       (fun () ->
+         if Wstate.enabled then link_wasm units_tolink output_name;
          call_linker (List.filter_map object_file_name_of_file obj_infos)
            startup_obj output_name)
       ~always:(fun () -> remove_file startup_obj)
+      ~exceptionally:(fun () ->
+        if Wstate.enabled then Link_wat.remove_outputs output_name)
   )
 
 (* Error report *)

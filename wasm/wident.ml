@@ -14,8 +14,23 @@ module Block_id = struct
       (name, !f)
 end
 
-let acceptable_char = function '[' -> '_' | ']' -> '_' | ',' -> '_' | ('.' | ':' | '-' | '@') -> '_' | c -> c
-let acceptable_string s = String.map acceptable_char s
+let valid_char = function
+  | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' | '!' | '#' | '$' | '%'
+  | '&' | '*' | '+' | '-' | '.' | '/' | ':' | '<' | '=' | '>' | '?' | '@' | '^'
+  | '|' | '~' -> true
+  | _ -> false
+
+let escape s =
+  if String.for_all valid_char s then s
+  else begin
+    let b = Buffer.create (String.length s + 8) in
+    String.iter
+      (fun c ->
+          if valid_char c then Buffer.add_char b c
+          else Printf.bprintf b "`%02x" (Char.code c) )
+      s;
+    Buffer.contents b
+  end
 
 module Func_id = struct
   type t =
@@ -52,14 +67,10 @@ module Func_id = struct
   let of_var_closure_id var =
     let name, id = Variable.unique_name_id var in
     let cu = Variable.get_compilation_unit var in
-    let name =
-      if Compilation_unit.is_current cu then
-        name
-      else
-        Linkage_name.to_string (Compilation_unit.get_linkage_name cu) ^ "__" ^ name
+    let unit_name =
+      Linkage_name.to_string (Compilation_unit.get_linkage_name cu)
     in
-    let name = String.map acceptable_char name in
-    V (name, id)
+    V (unit_name ^ "." ^ name, id)
 
   let of_closure_id closure_id =
     let var = Closure_id.unwrap closure_id in
@@ -80,9 +91,7 @@ module Global = struct
 
   let symbol_name s =
     let linkage_name = Symbol.label s in
-    let name = Linkage_name.to_string linkage_name in
-    let name = String.map acceptable_char name in
-    name
+    Linkage_name.to_string linkage_name
 
   let name = function
     | S name -> Format.asprintf "%s" name
@@ -131,7 +140,6 @@ module Local = struct
   let var_name = function
     | Variable v ->
       let name, id = Variable.unique_name_id v in
-      let name = String.map acceptable_char name in
       Format.asprintf "%s_%i" name id
     | Set_of_closures id -> Format.asprintf "Set_%a" Set_of_closures_id.print id
     | Mutable v ->

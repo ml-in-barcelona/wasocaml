@@ -5,8 +5,6 @@ module Type = Wtype
 [@@@ocaml.warning "-37"]
 [@@@ocaml.warning "-32"]
 
-let ignore_unimplemented = true
-
 let print_list f sep ppf l =
   Format.pp_print_list
     ~pp_sep:(fun ppf () -> Format.fprintf ppf "%s@ " sep)
@@ -19,6 +17,27 @@ open Wmodule
 
 module Conv = struct
   type top_env = { offsets : Wasm_closure_offsets.t }
+
+  let runtime_call name args : Expr.t =
+    let arity = List.length args in
+    State.add_runtime_import { name; arity };
+    let func_type =
+      Type.Var.
+        { params = List.init arity (fun _ -> Type.Var.C_import_atom.Val)
+        ; results = [ Val ]
+        }
+    in
+    State.add_c_import_func_type func_type;
+    Call
+      { typ = Type.Var.C_import_func func_type
+      ; func = Runtime name
+      ; args
+      ; tail = false
+      }
+
+  let exn_pending = Global.S "caml_exn_pending"
+
+  let exn_value = Global.S "caml_exn_value"
 
   module type Exceptions = sig
     type handler
@@ -68,7 +87,10 @@ module Conv = struct
 
     let raise handler (e : Expr.t) : Expr.no_return =
       match handler with
-      | Toplevel -> Unreachable
+      | Toplevel ->
+        NR_seq
+          ( [ NV_drop (runtime_call "caml_fatal_uncaught_exception" [ e ]) ]
+          , Unreachable )
       | Function_return -> NR_return [ exception_i32; e ]
       | Block block_id -> NR_br { cont = block_id; args = [ e ] }
 
@@ -111,6 +133,24 @@ module Conv = struct
     | Multi_return -> (module Exceptions_multi_return : Exceptions)
 
   module Exceptions = (val exceptions_module)
+
+  let check_pending_exception handler ~typ call (result : Expr.t -> Expr.t) :
+    Expr.t =
+    let var = Local.fresh "c_result" in
+    Let
+      { var
+      ; typ
+      ; defining_expr = call
+      ; body =
+          If_then_else
+            { cond = Global_get exn_pending
+            ; if_expr =
+                Seq
+                  ( [ Global_set (exn_pending, I32 0l) ]
+                  , NR (Exceptions.raise handler (Global_get exn_value)) )
+            ; else_expr = result (Var (V var))
+            }
+      }
 
   type env =
     { bound_vars : Variable.Set.t
@@ -164,6 +204,22 @@ module Conv = struct
     let block_id = Block_id.fresh "catch" in
     ( { env with catch = Static_exception.Map.add catch_id block_id env.catch }
     , block_id )
+
+  module WSymbol = struct
+    let record symbol =
+      if not (Compilation_unit.is_current (Symbol.compilation_unit symbol)) then
+        State.add_global_import symbol
+
+    let get symbol =
+      record symbol;
+      Expr.Global_get (Global.Sym symbol)
+
+    let const symbol =
+      record symbol;
+      Const.Global (Global.Sym symbol)
+
+    let export_name symbol = Linkage_name.to_string @@ Symbol.label symbol
+  end
 
   module Closure = struct
     let cast r : Expr.t = Ref_cast { typ = Env; r }
@@ -271,14 +327,12 @@ module Conv = struct
 
     let move_within_set_of_closures ?(cast : unit option) (top_env : top_env)
       ~start_from ~move_to closure : Expr.t =
+      let start_from_info = closure_info top_env start_from in
       if Closure_id.equal start_from move_to then closure
+      else if start_from_info.constant then
+        WSymbol.get (Compilenv.closure_symbol move_to)
       else begin
-        let start_from_info =
-          Closure_id.Map.find start_from top_env.offsets.function_accessors
-        in
-        let move_to_info =
-          Closure_id.Map.find move_to top_env.offsets.function_accessors
-        in
+        let move_to_info = closure_info top_env move_to in
         let closure_typ : Type.Var.t =
           State.add_closure_type ~arity:start_from_info.arity ~fields:1;
           Closure { arity = start_from_info.arity; fields = 1 }
@@ -305,7 +359,7 @@ module Conv = struct
 
   module Block = Block_repr.Block
 
-  module FloatBlock = Block.Float
+  module Float_block = Block_repr.Float_block
 
   let integer_comparision (c : Lambda.integer_comparison) : Expr.irelop =
     match c with
@@ -316,26 +370,28 @@ module Conv = struct
     | Cle -> Le S
     | Cge -> Ge S
 
-  module WSymbol = struct
-    let record symbol =
-      if not (Compilation_unit.is_current (Symbol.compilation_unit symbol)) then
-        State.add_global_import symbol
-
-    let get symbol =
-      record symbol;
-      Expr.Global_get (Global.Sym symbol)
-
-    let const symbol =
-      record symbol;
-      Const.Global (Global.Sym symbol)
-
-    let export_name symbol = Linkage_name.to_string @@ Symbol.label symbol
-  end
-
   module WInt = struct
     let untag e : Expr.t = Unop (I31_get_s, Unop (Ref_cast_i31, e))
 
     let tag e : Expr.t = Unop (I31_new, e)
+
+    let min_const = -0x4000_0000
+
+    let max_const = 0x3FFF_FFFF
+
+    let const n =
+      if n >= min_const && n <= max_const then n
+      else if n = max_int then max_const
+      else if n = min_int then min_const
+      else begin
+        let shift = Sys.int_size - 31 in
+        let truncated = (n lsl shift) asr shift in
+        Format.eprintf
+          "Warning: %s: the integer %i does not fit in 31 bits, the Wasm \
+           program uses %i@."
+          (Compilenv.current_unit_name ()) n truncated;
+        truncated
+      end
   end
 
   module WBint = struct
@@ -382,6 +438,26 @@ module Conv = struct
     let relop (t : Primitive.boxed_integer) op (a1, a2) : Expr.t =
       let args = (unbox t a1, unbox t a2) in
       WInt.tag (I_relop (size t, integer_comparision op, args))
+
+    let div (t : Primitive.boxed_integer) (a1, a2) : Expr.t =
+      let minus_one : Expr.t =
+        I_relop (size t, Eq, (unbox t a2, unboxed_const t (-1)))
+      in
+      let neg : Expr.t =
+        Binop (I_binop (Sub, size t), (unboxed_const t 0, unbox t a1))
+      in
+      If_then_else
+        { cond = minus_one
+        ; if_expr = box t neg
+        ; else_expr = binop t (Div S) (a1, a2)
+        }
+
+    let compare (t : Primitive.boxed_integer) (a1, a2) : Expr.t =
+      let args = (unbox t a1, unbox t a2) in
+      WInt.tag
+        (Binop
+            ( Expr.i32_sub
+            , (I_relop (size t, Gt S, args), I_relop (size t, Lt S, args)) ) )
   end
 
   type is_not =
@@ -408,7 +484,22 @@ module Conv = struct
   let const_int64 i : Expr.t = Struct_new (Int64, [ I64 i ])
 
   let const_nativeint i : Expr.t =
-    Struct_new (Nativeint, [ I32 (Nativeint.to_int32 i) ])
+    let i32 =
+      if Nativeint.equal i Nativeint.max_int then Int32.max_int
+      else if Nativeint.equal i Nativeint.min_int then Int32.min_int
+      else Nativeint.to_int32 i
+    in
+    if
+      not
+        ( Nativeint.equal i (Nativeint.of_int32 i32)
+        || Nativeint.equal i Nativeint.max_int
+        || Nativeint.equal i Nativeint.min_int )
+    then
+      Format.eprintf
+        "Warning: %s: the integer %nin does not fit in 32 bits, the Wasm \
+         program uses %ldn@."
+        (Compilenv.current_unit_name ()) i i32;
+    Struct_new (Nativeint, [ I32 i32 ])
 
   let const_string s : Expr.t =
     let fields =
@@ -418,12 +509,67 @@ module Conv = struct
     in
     Array_new_fixed { typ = String; fields }
 
-  let const_float_block a : Expr.t =
-    FloatBlock.make (List.map (fun f -> Expr.F64 f) a)
-
   let const_float_array a : Expr.t =
-    let fields = List.map (fun f -> Expr.F64 f) a in
-    Array_new_fixed { typ = FloatArray; fields }
+    Float_block.make (List.map (fun f -> Expr.F64 f) a)
+
+  let v8_max_array_new_fixed = 10_000
+
+  let is_large fields =
+    List.compare_length_with fields v8_max_array_new_fixed > 0
+
+  let new_large_array typ fields : Expr.t =
+    Array_new { typ; init = List.hd fields; len = List.length fields }
+
+  let fill_large_array typ dst fields : Expr.no_value_expression list =
+    let rec take n acc = function
+      | x :: tl when n > 0 -> take (n - 1) (x :: acc) tl
+      | rest -> (List.rev acc, rest)
+    in
+    let rec fill dst_offset fields : Expr.no_value_expression list =
+      match take v8_max_array_new_fixed [] fields with
+      | [], _ -> []
+      | chunk, rest ->
+        let len = List.length chunk in
+        Array_copy
+          { typ; dst; dst_offset; src = Array_new_fixed { typ; fields = chunk }
+          ; len }
+        :: fill (dst_offset + len) rest
+    in
+    fill 0 fields
+
+  let split_large_array (e : Expr.t) : Expr.t =
+    match e with
+    | Array_new_fixed { typ; fields } when is_large fields ->
+      let var = Expr.Local.fresh "large_array" in
+      let array = Expr.Var (V var) in
+      Let
+        { var
+        ; typ = Rvar typ
+        ; defining_expr = new_large_array typ fields
+        ; body = Seq (fill_large_array typ array fields, array)
+        }
+    | _ -> e
+
+  let const_decl symbol (descr : Const.t) :
+    Decl.t * Expr.no_value_expression list =
+    let name = Global.of_symbol symbol in
+    let decl descr = Decl.Const { name; export = Some symbol; descr } in
+    let large typ fields =
+      ( decl (Expr { typ = Rvar typ; e = new_large_array typ fields })
+      , fill_large_array typ (Global_get name) fields )
+    in
+    let field (field : Const.field) : Expr.t =
+      match field with
+      | I31 i -> Unop (I31_new, I32 (Int32.of_int i))
+      | Global g -> Global_get g
+      | I8 _ | I16 _ | Ref_func _ -> assert false
+    in
+    match descr with
+    | Array { typ; fields } when is_large fields ->
+      large typ (List.map field fields)
+    | Expr { e = Array_new_fixed { typ; fields }; typ = _ }
+      when is_large fields -> large typ fields
+    | _ -> (decl descr, [])
 
   let bind_var env var =
     { env with bound_vars = Variable.Set.add var env.bound_vars }
@@ -456,6 +602,9 @@ module Conv = struct
           else Misc.fatal_errorf "Unbound variable %a" Variable.print var
     end
 
+  let access_bits (size : Clambda_primitives.memory_access_size) =
+    match size with Sixteen -> "16" | Thirty_two -> "32" | Sixty_four -> "64"
+
   let dummy_const = 123456789
 
   let dummy_value : Expr.t = Unop (I31_new, I32 (Int32.of_int dummy_const))
@@ -467,6 +616,11 @@ module Conv = struct
   let false_value : Expr.t = Unop (I31_new, I32 0l)
 
   let bool_not e : Expr.t = Binop (Expr.i32_sub, (I32 1l, e))
+
+  let is_true (e : Expr.t) : Expr.t =
+    match e with
+    | Unop (I31_new, e) -> e
+    | e -> I_relop (S32, Eq, (Binop (Ref_eq, (e, false_value)), I32 0l))
 
   let rec expr_is_pure (e : Expr.t) =
     match e with
@@ -509,7 +663,7 @@ module Conv = struct
           I31 dummy_const
         end
         else WSymbol.const s
-      | Const (Int i) -> I31 i
+      | Const (Int i) -> I31 (WInt.const i)
       | Const (Char c) -> I31 (Char.code c)
     in
     let block =
@@ -552,39 +706,40 @@ module Conv = struct
     let results = List.map repr_type descr.results in
     Decl.Type (C_import_func descr, Func { params; results })
 
-  let conv_apply ~tail env (apply : Flambda.apply) : Expr.t =
-    let arity = List.length apply.args in
+  let apply_closure ~tail env closure args : Expr.t =
+    let arity = List.length args in
     State.add_arity arity;
+    let closure : Expr.t = Closure.cast closure in
+    match args with
+    | [] -> assert false
+    | [ arg ] ->
+      let func_typ = Type.Var.Func { arity = 1 } in
+      let var : Expr.Local.var = Indirec_call_closure { arity = 1 } in
+      let func : Expr.t = Closure.get_gen_func (Var (V var)) in
+      let args : Expr.t list = [ arg; Var (V var) ] in
+      Let
+        { var
+        ; typ = Rvar Env
+        ; defining_expr = closure
+        ; body =
+            Exceptions.function_call_handling env.current_exception_handler
+              ~tail
+              (Call_ref { typ = func_typ; func; args; tail })
+        }
+    | _ :: _ :: _ ->
+      State.add_caml_apply arity;
+      let typ = Type.Var.Caml_apply_func { arity } in
+      Exceptions.function_call_handling ~tail env.current_exception_handler
+        (Call { typ; func = Caml_apply arity; args = closure :: args; tail })
+
+  let conv_apply ~tail env (apply : Flambda.apply) : Expr.t =
     match apply.kind with
-    | Indirect -> begin
-        match apply.args with
-        | [] -> assert false
-        | [ arg ] ->
-          let func_typ = Type.Var.Func { arity = 1 } in
-          let var : Expr.Local.var = Indirec_call_closure { arity = 1 } in
-          let closure : Expr.t = Closure.cast (conv_var env apply.func) in
-          let func : Expr.t = Closure.get_gen_func (Var (V var)) in
-          let args : Expr.t list = [ conv_var env arg; Var (V var) ] in
-          Let
-            { var
-            ; typ = Rvar Env
-            ; defining_expr = closure
-            ; body =
-                Exceptions.function_call_handling env.current_exception_handler
-                  ~tail
-                  (Call_ref { typ = func_typ; func; args; tail })
-            }
-        | _ :: _ :: _ ->
-          let args =
-            Closure.cast (conv_var env apply.func)
-            :: List.map (conv_var env) apply.args
-          in
-          State.add_caml_apply arity;
-          let typ = Type.Var.Caml_apply_func { arity } in
-          Exceptions.function_call_handling ~tail env.current_exception_handler
-            (Call { typ; func = Caml_apply arity; args; tail })
-      end
+    | Indirect ->
+      apply_closure ~tail env (conv_var env apply.func)
+        (List.map (conv_var env) apply.args)
     | Direct closure_id ->
+      let arity = List.length apply.args in
+      State.add_arity arity;
       let func = Func_id.of_closure_id closure_id in
       let () =
         let cu = Closure_id.get_compilation_unit closure_id in
@@ -608,15 +763,8 @@ module Conv = struct
     | Int64 i -> (Rvar Int64, const_int64 i)
     | Nativeint i -> (Rvar Nativeint, const_nativeint i)
     | Immutable_string s | String s -> (Rvar String, const_string s)
-    | Immutable_float_array a ->
-      (Rvar (BlockFloat { size = List.length a }), const_float_block a)
-    | Float_array a ->
-      (* TODO/WARNING: this is partially incorrect. Both float
-         arrays and mutable blocks containing only floats ends up in
-         that case.
-         We could either fix the frontend to actually distinguish those cases,
-         or fix here and compile BlockFloat as FloatArray *)
-      (Rvar FloatArray, const_float_block a)
+    | Immutable_float_array a | Float_array a ->
+      (Rvar FloatArray, const_float_array a)
 
   let conv_allocated_const (const : Allocated_const.t) : Const.t =
     let typ, e = conv_allocated_const_expr const in
@@ -643,26 +791,110 @@ module Conv = struct
       (fun id info acc -> closure_type_from_info id info :: acc)
       info.set_of_closures_id_types []
 
-  let runtime_prim ~tail name args : Expr.t =
-    let arity = List.length args in
-    State.add_runtime_import { name; arity };
-    let func : Func_id.t = Runtime name in
-    let func_type =
-      Type.Var.
-        { params = List.init arity (fun _ -> Type.Var.C_import_atom.Val)
-        ; results = [ Val ]
+  let unimplemented name : Expr.t =
+    if !Clflags.verbose then
+      Format.eprintf "Warning: %s: %s is not implemented in Wasm, the program \
+                      stops if it reaches it@."
+        (Compilenv.current_unit_name ()) name;
+    runtime_call "unimplemented_1" [ const_string name ]
+
+  let ccall env (descr : Primitive.description) args : Expr.t =
+    let unbox_arg (t : Primitive.native_repr) arg =
+      match t with
+      | Same_as_ocaml_repr -> arg
+      | Unboxed_float -> unbox_float arg
+      | Unboxed_integer kind -> WBint.unbox kind arg
+      | Untagged_int -> WInt.untag arg
+    in
+    let box_result (t : Primitive.native_repr) res =
+      match t with
+      | Same_as_ocaml_repr -> res
+      | Unboxed_float -> box_float res
+      | Unboxed_integer kind -> WBint.box kind res
+      | Untagged_int -> WInt.tag res
+    in
+    let func_typ = c_import_type_var descr in
+    State.add_c_import descr;
+    State.add_c_import_func_type func_typ;
+    let call : Expr.t =
+      Call
+        { typ = Type.Var.C_import_func func_typ
+        ; tail = false
+        ; args = List.map2 unbox_arg descr.prim_native_repr_args args
+        ; func = Func_id.prim_name descr
         }
     in
-    let typ = Type.Var.C_import_func func_type in
-    State.add_c_import_func_type func_type;
-    (* TODO fix: either prim have the right type, or handle tail call of prim differently *)
-    ignore tail;
-    let tail = false in
-    Call { typ; func; args; tail }
+    let box_result = box_result descr.prim_native_repr_res in
+    if descr.prim_alloc then
+      let typ : Type.atom =
+        match descr.prim_native_repr_res with
+        | Same_as_ocaml_repr -> ref_eq
+        | Unboxed_float -> F64
+        | Unboxed_integer Pint64 -> I64
+        | Unboxed_integer (Pint32 | Pnativeint) | Untagged_int -> I32
+      in
+      check_pending_exception env.current_exception_handler ~typ call box_result
+    else box_result call
 
-  let unimplemented args =
-    let name = Format.asprintf "unimplemented_%i" (List.length args) in
-    runtime_prim ~tail:false name args
+  let c_prim env ~alloc name args =
+    let arity = List.length args in
+    ccall env (Primitive.simple ~name ~arity ~alloc) args
+
+  type rec_shape =
+    | Rec_block of { tag : int; size : int }
+    | Rec_array of int
+    | Rec_float_array of int
+    | Rec_set of Flambda.set_of_closures
+    | Rec_closure of Flambda.set_of_closures * Closure_id.t
+
+  let rec rec_shape shapes (expr : Flambda.t) : rec_shape option =
+    match expr with
+    | Var var -> Variable.Map.find_opt var shapes
+    | Let { var; defining_expr; body; _ } ->
+      rec_shape (add_rec_shape shapes (var, defining_expr)) body
+    | Let_mutable { body; _ } -> rec_shape shapes body
+    | Let_rec (bindings, body) ->
+      rec_shape (List.fold_left add_rec_shape shapes bindings) body
+    | Apply _ | Send _ | Assign _ | If_then_else _ | Switch _ | String_switch _
+    | Static_raise _ | Static_catch _ | Try_with _ | While _ | For _
+    | Proved_unreachable ->
+      None
+
+  and add_rec_shape shapes (var, named) =
+    match rec_shape_named shapes named with
+    | None -> shapes
+    | Some shape -> Variable.Map.add var shape shapes
+
+  and rec_shape_named shapes (named : Flambda.named) : rec_shape option =
+    let closure_of var closure_id =
+      match Variable.Map.find_opt var shapes with
+      | Some (Rec_set set | Rec_closure (set, _)) ->
+        Some (Rec_closure (set, closure_id))
+      | Some (Rec_block _ | Rec_array _ | Rec_float_array _) | None -> None
+    in
+    match named with
+    | Expr expr -> rec_shape shapes expr
+    | Set_of_closures set -> Some (Rec_set set)
+    | Project_closure { set_of_closures; closure_id } ->
+      closure_of set_of_closures closure_id
+    | Move_within_set_of_closures { closure; move_to; _ } ->
+      closure_of closure move_to
+    | Prim (Pmakeblock (tag, _, _), args, _) ->
+      Some (Rec_block { tag; size = List.length args })
+    | Prim (Pmakearray ((Paddrarray | Pintarray), _), args, _) ->
+      Some (Rec_array (List.length args))
+    | Prim (Pmakearray (Pfloatarray, _), args, _) ->
+      Some (Rec_float_array (List.length args))
+    | Prim (Pduprecord (repr, size), _, _) -> (
+        match repr with
+        | Record_regular -> Some (Rec_block { tag = 0; size })
+        | Record_inlined tag -> Some (Rec_block { tag; size })
+        | Record_extension _ -> Some (Rec_block { tag = 0; size = size + 1 })
+        | Record_float -> Some (Rec_float_array size)
+        | Record_unboxed _ -> None )
+    | Prim _ | Symbol _ | Const _ | Allocated_const _ | Read_mutable _
+    | Read_symbol_field _ | Project_var _ ->
+      None
 
   let rec conv_body (env : top_env) (expr : Flambda.program_body) effects :
     Module.t =
@@ -675,14 +907,21 @@ module Conv = struct
       let decls, new_effects =
         conv_symbol ~symbols_being_bound:Symbol.Set.empty symbol const
       in
-      assert (new_effects = []);
-      let body = conv_body env body effects in
+      let body = conv_body env body (new_effects @ effects) in
       decls @ body
     | Let_rec_symbol (decls, body) ->
       let symbols_being_bound =
         List.fold_left
           (fun set (symbol, _) -> Symbol.Set.add symbol set)
           Symbol.Set.empty decls
+      in
+      let closures, others =
+        List.partition
+          (fun (_, (const : Flambda.constant_defining_value)) ->
+              match const with
+              | Set_of_closures _ -> true
+              | Allocated_const _ | Block _ | Project_closure _ -> false )
+          decls
       in
       let decls, effects =
         List.fold_left
@@ -691,7 +930,7 @@ module Conv = struct
                 conv_symbol ~symbols_being_bound symbol const
               in
               (decl @ decls, new_effecs @ effects) )
-          ([], effects) decls
+          ([], effects) (others @ closures)
       in
       let body = conv_body env body effects in
       decls @ body
@@ -755,32 +994,31 @@ module Conv = struct
             | Some (field : Flambda.constant_defining_value_block_field) -> (
                 match field with
                 | Symbol s -> WSymbol.const s
-                | Const (Int i) -> I31 i
+                | Const (Int i) -> I31 (WInt.const i)
                 | Const (Char c) -> I31 (Char.code c) ) )
         fields
     in
-    let name = Global.of_symbol symbol in
-    let descr : Const.t =
-      Block.make_const ~tag:(Tag.to_int tag) predefined_fields
+    let decl, fill =
+      const_decl symbol
+        (Block.make_const ~tag:(Tag.to_int tag) predefined_fields)
     in
-    let decl = Decl.Const { name; export = Some symbol; descr } in
     let size = List.length fields in
     State.add_block_size size;
     let effect (field, expr) : Expr.no_value_expression =
       Block.set_field ~cast:true ~field ~block:(WSymbol.get symbol) expr
     in
     let effect = List.map effect !fields_to_update in
-    (decl, effect)
+    (decl, effect @ fill)
 
   and conv_symbol ~symbols_being_bound symbol
       (const : Flambda.constant_defining_value) :
     Decl.t list * Expr.no_value_expression list =
     match const with
     | Block (tag, fields) ->
-      let name = Global.of_symbol symbol in
       let descr, fields_to_update =
         const_block ~symbols_being_bound tag fields
       in
+      let decl, fill = const_decl symbol descr in
       let new_effects =
         List.map
           (fun (field_to_update, field_contents) : Expr.no_value_expression ->
@@ -789,15 +1027,14 @@ module Conv = struct
                 (WSymbol.get field_contents) )
           fields_to_update
       in
-      ([ Const { name; export = Some symbol; descr } ], new_effects)
+      ([ decl ], new_effects @ fill)
     | Project_closure (_sym, _closure_id) -> ([], [])
     | Set_of_closures set ->
       let decl = closed_set_of_closures symbol set in
       (decl, [])
     | Allocated_const const ->
-      let name = Global.of_symbol symbol in
-      let descr = conv_allocated_const const in
-      ([ Const { name; export = Some symbol; descr } ], [])
+      let decl, fill = const_decl symbol (conv_allocated_const const) in
+      ([ decl ], fill)
 
   and closed_function_declaration (name : Variable.t)
     (declaration : Flambda.function_declaration) : Decl.const =
@@ -867,6 +1104,14 @@ module Conv = struct
 
   and conv_set_of_closures env (set_of_closures : Flambda.set_of_closures) :
     Expr.t =
+    alloc_set_of_closures set_of_closures
+      ~free_vars:
+        (List.map
+            (fun (_, (var : Flambda.specialised_to)) -> conv_var env var.var)
+            (Variable.Map.bindings set_of_closures.free_vars) )
+
+  and alloc_set_of_closures (set_of_closures : Flambda.set_of_closures)
+    ~free_vars : Expr.t =
     let function_decls = set_of_closures.function_decls in
     let is_recursive = Variable.Map.cardinal function_decls.funs > 1 in
     if not is_recursive then begin
@@ -875,12 +1120,6 @@ module Conv = struct
       let fields = Variable.Map.cardinal set_of_closures.free_vars in
       State.add_closure_type ~arity ~fields;
       let typ : Type.Var.t = Closure { arity; fields } in
-      let rev_value_fields =
-        Variable.Map.fold
-          (fun _id (var : Flambda.specialised_to) acc ->
-              conv_var env var.var :: acc )
-          set_of_closures.free_vars []
-      in
       let func_id = Func_id.of_var_closure_id func_var in
       let head_fields =
         if arity = 1 then Expr.[ I32 1l; Ref_func func_id ]
@@ -891,7 +1130,7 @@ module Conv = struct
             ; Ref_func func_id
             ]
       in
-      Expr.Struct_new (typ, head_fields @ List.rev rev_value_fields)
+      Expr.Struct_new (typ, head_fields @ free_vars)
     end
     else begin
       let add_closure func_var (function_decl : Flambda.function_declaration)
@@ -939,11 +1178,6 @@ module Conv = struct
           List.map
             (fun (func_var, _) : Expr.t -> Var (V (Variable func_var)))
             (Variable.Map.bindings function_decls.funs)
-        in
-        let free_vars =
-          List.map
-            (fun (_, (var : Flambda.specialised_to)) -> conv_var env var.var)
-            (Variable.Map.bindings set_of_closures.free_vars)
         in
         let defining_expr = Expr.Struct_new (typ, func_fields @ free_vars) in
         Let { var = set_var; typ = Rvar typ; defining_expr; body }
@@ -1001,8 +1235,7 @@ module Conv = struct
       let new_value = conv_var env new_value in
       Unit (Assign { being_assigned; new_value })
     | If_then_else (var, if_expr, else_expr) ->
-      let cond : Expr.t = WInt.untag (conv_var env var) in
-
+      let cond = is_true (conv_var env var) in
       let if_expr = conv_expr ~tail env if_expr in
       let else_expr = conv_expr ~tail env else_expr in
       If_then_else { cond; if_expr; else_expr }
@@ -1025,7 +1258,7 @@ module Conv = struct
       let args = List.map (conv_var env) args in
       NR (NR_br { cont; args })
     | While (cond, body) ->
-      let cond : Expr.t = WInt.untag (conv_expr ~tail:false env cond) in
+      let cond = is_true (conv_expr ~tail:false env cond) in
       let cont = Block_id.fresh "continue" in
       let body : Expr.no_value_expression =
         NV_seq
@@ -1105,7 +1338,7 @@ module Conv = struct
           (fun body (str, branch) : Expr.t ->
               let cond =
                 WInt.untag
-                  (runtime_prim ~tail:false "string_eq"
+                  (runtime_call "string_eq"
                       [ Expr.Var (V local); const_string str ] )
               in
               If_then_else
@@ -1132,20 +1365,149 @@ module Conv = struct
       in
       Exceptions.try_with ~local ~body ~handler
     | Proved_unreachable -> NR Unreachable
-    | Let_rec (_bindings, _body) ->
-      let msg = Format.asprintf "Value letrec not implemented (yet ?)" in
-      if ignore_unimplemented then begin
-        Format.eprintf "%s@." msg;
-        unimplemented []
-      end
-      else failwith msg
-    | Send _ ->
-      let msg = Format.asprintf "SEND: objects not implemented (yet ?)" in
-      if ignore_unimplemented then begin
-        Format.eprintf "%s@." msg;
-        unimplemented []
-      end
-      else failwith msg
+    | Let_rec (bindings, body) -> conv_let_rec ~tail env bindings body
+    | Send { kind; meth; obj; args; dbg = _ } ->
+      let meth = conv_var env meth in
+      let obj = conv_var env obj in
+      let closure : Expr.t =
+        match kind with
+        | Self ->
+          let methods = Block.get_field ~cast:true ~field:0 obj in
+          Binop
+            ( Array_get Array
+            , (Ref_cast { typ = Array; r = methods }, WInt.untag meth) )
+        | Public | Cached ->
+          c_prim env ~alloc:false "caml_get_public_method" [ obj; meth ]
+      in
+      let args =
+        match (kind, args) with
+        | Cached, _cache :: _pos :: args -> args
+        | Cached, _ -> Misc.fatal_error "Cached method call without a cache"
+        | (Self | Public), args -> args
+      in
+      apply_closure ~tail env closure (obj :: List.map (conv_var env) args)
+
+  and conv_let_rec ~tail env bindings body : Expr.t =
+    let env = List.fold_left (fun env (var, _) -> bind_var env var) env bindings in
+    let static, dynamic =
+      List.partition_map
+        (fun (var, named) ->
+            match rec_shape_named Variable.Map.empty named with
+            | Some shape -> Either.Left (var, shape, named)
+            | None -> Either.Right (var, named) )
+        bindings
+    in
+    let local var = Expr.Local.var_of_var var in
+    let fill =
+      List.map
+        (fun (var, shape, named) ->
+            rec_fill env shape
+              ~dst:(Expr.Var (V (local var)))
+              ~src:(conv_named ~tail:false env named) )
+        static
+    in
+    let body : Expr.t = Seq (fill, conv_expr ~tail env body) in
+    let body =
+      List.fold_right
+        (fun (var, named) body : Expr.t ->
+            let defining_expr = conv_named ~tail:false env named in
+            Let { var = local var; typ = ref_eq; defining_expr; body } )
+        dynamic body
+    in
+    List.fold_right
+      (fun (var, shape, _) body : Expr.t ->
+          Let
+            { var = local var
+            ; typ = ref_eq
+            ; defining_expr = rec_alloc env shape
+            ; body
+            } )
+      static body
+
+  and rec_alloc env (shape : rec_shape) : Expr.t =
+    let dummies n = List.init n (fun _ -> dummy_value) in
+    match shape with
+    | Rec_block { tag; size } -> Block.make ~tag (dummies size)
+    | Rec_array size -> Array_new_fixed { typ = Array; fields = dummies size }
+    | Rec_float_array size ->
+      Float_block.make (List.init size (fun _ -> Expr.F64 0.))
+    | Rec_set set ->
+      let size = Variable.Map.cardinal set.free_vars in
+      alloc_set_of_closures set ~free_vars:(dummies size)
+    | Rec_closure (set, closure_id) ->
+      Closure.project_closure ~cast:() env.top_env closure_id
+        (rec_alloc env (Rec_set set))
+
+  and rec_fill env (shape : rec_shape) ~dst ~src : Expr.no_value_expression =
+    let copy (typ : Type.Var.t) len : Expr.no_value_expression =
+      Array_copy
+        { typ
+        ; dst = Ref_cast { typ; r = dst }
+        ; dst_offset = 0
+        ; src = Ref_cast { typ; r = src }
+        ; len
+        }
+    in
+    match shape with
+    | Rec_block { tag = 0; size = 0 } -> drop src
+    | Rec_block { tag = _; size } -> copy Gen_block (size + 1)
+    | Rec_array size -> copy Array size
+    | Rec_float_array size -> copy FloatArray size
+    | Rec_set set | Rec_closure (set, _) ->
+      let funs = set.function_decls.funs in
+      let size = Variable.Map.cardinal set.free_vars in
+      let typ, first_field, of_value =
+        if Variable.Map.cardinal funs = 1 then
+          let _, decl = Variable.Map.choose funs in
+          let arity = Flambda_utils.function_arity decl in
+          let typ : Type.Var.t = Closure { arity; fields = size } in
+          (typ, (if arity = 1 then 2 else 3), fun r -> Expr.Ref_cast { typ; r })
+        else
+          let typ : Type.Var.t =
+            Set_of_closures set.function_decls.set_of_closures_id
+          in
+          let of_value r : Expr.t =
+            match shape with
+            | Rec_closure (_, closure_id) ->
+              let arity =
+                (Closure.closure_info env.top_env closure_id).arity
+              in
+              State.add_closure_type ~arity ~fields:1;
+              let closure_typ : Type.Var.t = Closure { arity; fields = 1 } in
+              let field = if arity = 1 then 2 else 3 in
+              Ref_cast
+                { typ
+                ; r =
+                    Unop
+                      ( Struct_get { typ = closure_typ; field }
+                      , Ref_cast { typ = closure_typ; r } )
+                }
+            | _ -> Ref_cast { typ; r }
+          in
+          (typ, Variable.Map.cardinal funs, of_value)
+      in
+      let dst_var = Expr.Local.fresh "rec_dst" in
+      let src_var = Expr.Local.fresh "rec_src" in
+      let copy_field i : Expr.no_value_expression =
+        let field = first_field + i in
+        NV_binop
+          ( Struct_set { typ; field }
+          , ( Var (V dst_var)
+            , Unop (Struct_get { typ; field }, Var (V src_var)) ) )
+      in
+      NV_drop
+        (Let
+            { var = src_var
+            ; typ = Rvar typ
+            ; defining_expr = of_value src
+            ; body =
+                Let
+                  { var = dst_var
+                  ; typ = Rvar typ
+                  ; defining_expr = of_value dst
+                  ; body = Unit (NV_seq (List.init size copy_field))
+                  }
+            } )
 
   and conv_switch ~tail (env : env) (cond : Expr.t) (switch : Flambda.switch) :
     Expr.t =
@@ -1213,12 +1575,26 @@ module Conv = struct
         ; handler = Var (V param)
         }
     in
+    let block_br_table cases defs : Expr.no_return =
+      let table = br_table (Block.get_tag ~cast:true) cases defs in
+      if Numbers.Int.Set.mem Obj.lazy_tag switch.numblocks then
+        let default : Expr.no_return = NR_br { cont = default_id; args = [] } in
+        NR_if_then_else
+          { cond = Unop (Ref_test Gen_block, cond)
+          ; if_expr =
+              NR_if_then_else
+                { cond = Unop (Ref_test Array, cond)
+                ; if_expr = default
+                ; else_expr = table
+                }
+          ; else_expr = default
+          }
+      else table
+    in
     if Numbers.Int.Set.is_empty switch.numconsts then
       let block_cases, block_defs = branches switch.numblocks switch.blocks in
       let defs = block_defs @ default_defs in
-      make_let_conts
-        (br_table (Block.get_tag ~cast:true) block_cases block_defs)
-        defs
+      make_let_conts (block_br_table block_cases block_defs) defs
     else if Numbers.Int.Set.is_empty switch.numblocks then
       let const_cases, const_defs = branches switch.numconsts switch.consts in
       let defs = const_defs @ default_defs in
@@ -1229,13 +1605,11 @@ module Conv = struct
       let defs = const_defs @ block_defs @ default_defs in
       let body : Expr.no_return =
         let if_expr = br_table WInt.untag const_cases const_defs in
-        let else_expr =
-          br_table (Block.get_tag ~cast:true) block_cases block_defs
-        in
+        let else_expr = block_br_table block_cases block_defs in
         NR_if_then_else
           { cond =
               (* TODO refactor to change this into a br_on_cast to avoid casting on i31 later *)
-              Unop (Is_i31, cond)
+              Unop (Ref_test I31, cond)
           ; if_expr
           ; else_expr
           }
@@ -1244,11 +1618,11 @@ module Conv = struct
 
   and conv_named ~tail (env : env) (named : Flambda.named) : Expr.t =
     match named with
-    | Prim (prim, args, _dbg) -> conv_prim ~tail env ~prim ~args
+    | Prim (prim, args, _dbg) -> conv_prim env ~prim ~args
     | Symbol s -> WSymbol.get s
     | Expr (Var var) -> conv_var env var
     | Const c ->
-      let c = match c with Int i -> i | Char c -> Char.code c in
+      let c = match c with Int i -> WInt.const i | Char c -> Char.code c in
       Unop (I31_new, I32 (Int32.of_int c))
     | Expr e -> conv_expr ~tail env e
     | Read_symbol_field (symbol, field) ->
@@ -1269,9 +1643,9 @@ module Conv = struct
     | Set_of_closures set -> conv_set_of_closures env set
     | Allocated_const const ->
       let _typ, e = conv_allocated_const_expr const in
-      e
+      split_large_array e
 
-  and conv_prim ~tail env ~(prim : Clambda_primitives.primitive) ~args : Expr.t
+  and conv_prim env ~(prim : Clambda_primitives.primitive) ~args : Expr.t
     =
     let args = List.map (conv_var env) args in
     let arg1 args =
@@ -1289,31 +1663,39 @@ module Conv = struct
       | [ a; b; c ] -> (a, b, c)
       | _ -> Misc.fatal_errorf "Wrong number of primitive arguments"
     in
-    let runtime_prim name : Expr.t = runtime_prim ~tail name args in
+    let runtime_prim name = runtime_call name args in
+    let raising_prim name =
+      check_pending_exception env.current_exception_handler ~typ:ref_eq
+        (runtime_prim name) (fun res -> res )
+    in
     let i32 v = WInt.untag v in
     let i31 v = WInt.tag v in
     match prim with
     | Paddint -> i31 (Expr.Binop (Expr.i32_add, args2 (List.map i32 args)))
     | Psubint -> i31 (Expr.Binop (Expr.i32_sub, args2 (List.map i32 args)))
     | Pmulint -> i31 (Expr.Binop (Expr.i32_mul, args2 (List.map i32 args)))
-    | Pdivint Unsafe ->
+    | Pdivint (Safe | Unsafe) ->
       i31 (Expr.Binop (I_binop (Div S, S32), args2 (List.map i32 args)))
-    | Pmodint Unsafe ->
+    | Pmodint (Safe | Unsafe) ->
       i31 (Expr.Binop (I_binop (Rem S, S32), args2 (List.map i32 args)))
-    | Pnegint ->
-      i31 (Binop (Expr.i32_xor, (i32 (arg1 args), I32 (Int32.neg 0l))))
+    | Pnegint -> i31 (Binop (Expr.i32_sub, (I32 0l, i32 (arg1 args))))
     | Pandint -> i31 (Binop (Expr.i32_and, args2 (List.map i32 args)))
     | Porint -> i31 (Binop (Expr.i32_or, args2 (List.map i32 args)))
     | Pxorint -> i31 (Binop (Expr.i32_xor, args2 (List.map i32 args)))
     | Plslint -> i31 (Binop (Expr.i32_shl, args2 (List.map i32 args)))
-    | Plsrint -> i31 (Binop (Expr.i32_shr_u, args2 (List.map i32 args)))
+    | Plsrint ->
+      let value, shift = args2 (List.map i32 args) in
+      let value : Expr.t = Binop (Expr.i32_and, (value, I32 0x7FFF_FFFFl)) in
+      i31 (Binop (Expr.i32_shr_u, (value, shift)))
     | Pasrint -> i31 (Binop (Expr.i32_shr_s, args2 (List.map i32 args)))
     | Poffsetint n ->
-      i31 (Expr.Binop (Expr.i32_add, (i32 (arg1 args), I32 (Int32.of_int n))))
+      let n = Int32.of_int (WInt.const n) in
+      i31 (Expr.Binop (Expr.i32_add, (i32 (arg1 args), I32 n)))
     | Poffsetref n ->
+      let n = Int32.of_int (WInt.const n) in
       let ref_val = Block.get_field ~cast:true (arg1 args) ~field:0 in
       let value =
-        i31 (Expr.Binop (Expr.i32_add, (i32 ref_val, I32 (Int32.of_int n))))
+        i31 (Expr.Binop (Expr.i32_add, (i32 ref_val, I32 n)))
       in
       Unit (Block.set_field ~cast:true ~block:(arg1 args) ~field:0 value)
     | Pisout -> i31 (I_relop (S32, Lt U, args2 (List.map i32 args)))
@@ -1338,43 +1720,20 @@ module Conv = struct
     | Pintoffloat ->
       i31
         (Unop
-            ( Trunc { from_type = S64; to_type = S32; sign = S }
-            , unbox_float (arg1 args) ) )
+            ( I32_wrap_i64
+            , Unop
+                ( Trunc_sat { from_type = S64; to_type = S64; sign = S }
+                , unbox_float (arg1 args) ) ) )
     | Pfloatofint ->
       box_float
         (Unop
             ( Convert { from_type = S32; to_type = S64; sign = S }
             , i32 (arg1 args) ) )
-    | Pccall descr ->
-      let unbox_arg (t : Primitive.native_repr) arg =
-        match t with
-        | Same_as_ocaml_repr -> arg
-        | Unboxed_float -> unbox_float arg
-        | Unboxed_integer kind -> WBint.unbox kind arg
-        | Untagged_int -> i32 arg
-      in
-      let box_result (t : Primitive.native_repr) res =
-        match t with
-        | Same_as_ocaml_repr -> res
-        | Unboxed_float -> box_float res
-        | Unboxed_integer kind -> WBint.box kind res
-        | Untagged_int -> i31 res
-      in
-      let func_typ = c_import_type_var descr in
-      let typ = Type.Var.C_import_func func_typ in
-      State.add_c_import descr;
-      State.add_c_import_func_type func_typ;
-      let args = List.map2 unbox_arg descr.prim_native_repr_args args in
-      let tail =
-        match descr.prim_native_repr_res with
-        | Same_as_ocaml_repr -> tail
-        | _ -> false
-      in
-      (* TODO fix: either prim have the right type, or handle tail call of prim differently *)
-      ignore tail;
-      let tail = false in
-      box_result descr.prim_native_repr_res
-        (Call { typ; tail; args; func = Func_id.prim_name descr })
+    | Pccall { prim_name = "caml_sys_const_word_size"; _ } -> i31 (I32 32l)
+    | Pccall { prim_name = "caml_sys_const_int_size"; _ } -> i31 (I32 31l)
+    | Pccall { prim_name = "caml_sys_const_max_wosize"; _ } ->
+      i31 (I32 0x3F_FFFFl)
+    | Pccall descr -> ccall env descr args
     | Pmakeblock (tag, _mut, _shape) -> Block.make ~tag args
     | Pfield field ->
       let arg = arg1 args in
@@ -1382,40 +1741,37 @@ module Conv = struct
     | Psetfield (field, _kind, _init) ->
       let block, value = args2 args in
       Seq ([ Block.set_field ~cast:true ~field ~block value ], unit_value)
-    | Pmakearray (Pfloatarray, Immutable) ->
-      FloatBlock.make (List.map unbox_float args)
-    | Pmakearray (Pfloatarray, Mutable) ->
-      Array_new_fixed { typ = FloatArray; fields = List.map unbox_float args }
+    | Pfield_computed ->
+      let block, field = args2 args in
+      Block.get_computed_field block ~field:(i32 field)
+    | Psetfield_computed (_kind, _init) ->
+      let block, field, value = args3 args in
+      Unit (Block.set_computed_field ~block ~field:(i32 field) value)
+    | Pduprecord (_, _) -> c_prim env ~alloc:false "caml_obj_dup" args
+    | Pmakearray (_, _) when args = [] ->
+      Array_new_fixed { typ = Array; fields = [] }
+    | Pmakearray (Pfloatarray, _) ->
+      split_large_array (Float_block.make (List.map unbox_float args))
     | Pmakearray ((Pintarray | Paddrarray), _) ->
-      Array_new_fixed { typ = Array; fields = args }
-    | Pmakearray (Pgenarray, _) -> begin
-        match args with
-        | [] -> Array_new_fixed { typ = Array; fields = [] }
-        | first :: _ ->
-          let cont = Block_id.fresh "make_float_array" in
-          let handler : Expr.t =
-            Array_new_fixed
-              { typ = FloatArray; fields = List.map unbox_float args }
-          in
-          let if_else : Expr.t = Array_new_fixed { typ = Array; fields = args } in
-          Let_cont
-            { cont
-            ; params = [ (None, Rvar Float) ]
-            ; handler
-            ; body =
-                Br_on_cast { value = first; typ = Float; if_cast = cont; if_else }
-            }
-      end
+      split_large_array (Array_new_fixed { typ = Array; fields = args })
+    | Pmakearray (Pgenarray, _) ->
+      If_then_else
+        { cond = Unop (Ref_test Float, List.hd args)
+        ; if_expr =
+            split_large_array (Float_block.make (List.map unbox_float args))
+        ; else_expr =
+            split_large_array (Array_new_fixed { typ = Array; fields = args })
+        }
     | Pduparray (_, _) -> runtime_prim "duparray"
     | Pfloatfield field ->
       let arg = arg1 args in
-      box_float (FloatBlock.get_field ~field arg)
+      box_float (Float_block.get_field ~field arg)
     | Psetfloatfield (field, _init) ->
       let block, value = args2 args in
       Seq
-        ([ FloatBlock.set_field ~field ~block (unbox_float value) ], unit_value)
+        ([ Float_block.set_field ~field ~block (unbox_float value) ], unit_value)
     | Popaque -> arg1 args
-    | Pisint -> WInt.tag (Unop (Is_i31, arg1 args))
+    | Pisint -> WInt.tag (Unop (Ref_test I31, arg1 args))
     | Pintcomp Ceq -> i31 (Expr.Binop (Ref_eq, args2 args))
     | Pintcomp cop -> begin
         let op : Expr.t =
@@ -1430,9 +1786,7 @@ module Conv = struct
       end
     | Pcompare_ints -> runtime_prim "compare_ints"
     | Pcompare_floats -> runtime_prim "compare_floats"
-    | Pcompare_bints Pint64 -> runtime_prim "compare_i64"
-    | Pcompare_bints Pint32 -> runtime_prim "compare_i32"
-    | Pcompare_bints Pnativeint -> runtime_prim "compare_nativeint"
+    | Pcompare_bints t -> WBint.compare t (args2 args)
     | Pbintofint t ->
       WBint.box t (WBint.conv ~from:Pint32 ~to_:t (i32 (arg1 args)))
     | Pintofbint t ->
@@ -1440,17 +1794,17 @@ module Conv = struct
     | Pcvtbint (from, to_) ->
       WBint.box to_ (WBint.conv ~from ~to_ (WBint.unbox from (arg1 args)))
     | Pnegbint t ->
-      let args = (WBint.unbox t (arg1 args), WBint.unboxed_const t 0) in
-      WBint.box t (Binop (I_binop (Xor, WBint.size t), args))
+      let args = (WBint.unboxed_const t 0, WBint.unbox t (arg1 args)) in
+      WBint.box t (Binop (I_binop (Sub, WBint.size t), args))
     | Paddbint t -> WBint.binop t Add (args2 args)
     | Psubbint t -> WBint.binop t Sub (args2 args)
     | Pmulbint t -> WBint.binop t Mul (args2 args)
     | Pandbint t -> WBint.binop t And (args2 args)
     | Porbint t -> WBint.binop t Or (args2 args)
     | Pxorbint t -> WBint.binop t Xor (args2 args)
-    | Pdivbint { size = t; is_safe = Unsafe } ->
-      WBint.binop t (Div S) (args2 args)
-    | Pmodbint { size = t; is_safe = Unsafe } ->
+    | Pdivbint { size = t; is_safe = Safe | Unsafe } ->
+      WBint.div t (args2 args)
+    | Pmodbint { size = t; is_safe = Safe | Unsafe } ->
       WBint.binop t (Rem S) (args2 args)
     | Plslbint t -> WBint.binop_with_int t Shl (args2 args)
     | Plsrbint t -> WBint.binop_with_int t (Shr U) (args2 args)
@@ -1464,10 +1818,7 @@ module Conv = struct
     | Parraylength (Paddrarray | Pintarray) ->
       let typ : Type.Var.t = Array in
       i31 (Unop (Array_len typ, Ref_cast { typ; r = arg1 args }))
-    | Parraylength Pfloatarray ->
-      let typ : Type.Var.t = FloatArray in
-      i31 (Unop (Array_len typ, Ref_cast { typ; r = arg1 args }))
-    | Parraylength Pgenarray -> runtime_prim "array_length"
+    | Parraylength (Pfloatarray | Pgenarray) -> runtime_prim "array_length"
     | Parrayrefu (Paddrarray | Pintarray) ->
       let typ : Type.Var.t = Array in
       let array, field = args2 args in
@@ -1478,9 +1829,9 @@ module Conv = struct
       box_float (Binop (Array_get typ, (Ref_cast { typ; r = array }, i32 field)))
     | Parrayrefu Pgenarray -> runtime_prim "array_get_unsafe"
     | Parrayrefs (Paddrarray | Pintarray) ->
-      runtime_prim "array_get_int_or_addr_safe"
-    | Parrayrefs Pfloatarray -> runtime_prim "array_get_float_safe"
-    | Parrayrefs Pgenarray -> runtime_prim "array_get_safe"
+      raising_prim "array_get_int_or_addr_safe"
+    | Parrayrefs Pfloatarray -> raising_prim "array_get_float_safe"
+    | Parrayrefs Pgenarray -> raising_prim "array_get_safe"
     | Parraysetu (Paddrarray | Pintarray) ->
       let typ : Type.Var.t = Array in
       let array, field, value = args3 args in
@@ -1503,18 +1854,18 @@ module Conv = struct
             } )
     | Parraysetu Pgenarray -> runtime_prim "array_set_unsafe"
     | Parraysets (Paddrarray | Pintarray) ->
-      runtime_prim "array_set_int_or_addr_safe"
-    | Parraysets Pfloatarray -> runtime_prim "array_set_float_safe"
-    | Parraysets Pgenarray -> runtime_prim "array_set_safe"
+      raising_prim "array_set_int_or_addr_safe"
+    | Parraysets Pfloatarray -> raising_prim "array_set_float_safe"
+    | Parraysets Pgenarray -> raising_prim "array_set_safe"
     | Pnot -> i31 (bool_not (i32 (arg1 args)))
-    | Pbytesrefs | Pstringrefs -> runtime_prim "string_get"
+    | Pbytesrefs | Pstringrefs -> raising_prim "string_get"
     | Pbytesrefu | Pstringrefu ->
       let arr, idx = args2 args in
       i31
         (Binop
-            ( Array_get_packed { typ = String; extend = S }
+            ( Array_get_packed { typ = String; extend = U }
             , (Ref_cast { typ = String; r = arr }, i32 idx) ) )
-    | Pbytessets -> runtime_prim "bytes_set"
+    | Pbytessets -> raising_prim "bytes_set"
     | Pbytessetu ->
       let array, field, value = args3 args in
       Unit
@@ -1524,17 +1875,23 @@ module Conv = struct
             ; field = i32 field
             ; value = i32 value
             } )
+    | Pstring_load (size, _) ->
+      c_prim env ~alloc:true ("caml_string_get" ^ access_bits size) args
+    | Pbytes_load (size, _) ->
+      c_prim env ~alloc:true ("caml_bytes_get" ^ access_bits size) args
+    | Pbytes_set (size, _) ->
+      c_prim env ~alloc:true ("caml_bytes_set" ^ access_bits size) args
+    | Pbswap16 -> c_prim env ~alloc:false "caml_bswap16" args
+    | Pbbswap Pint32 -> c_prim env ~alloc:false "caml_int32_bswap" args
+    | Pbbswap Pint64 -> c_prim env ~alloc:false "caml_int64_bswap" args
+    | Pbbswap Pnativeint -> c_prim env ~alloc:false "caml_nativeint_bswap" args
     | Pbigarrayref _ | Pbigarrayset _ | Pbigarraydim _ | Pbigstring_load _
-    | Pbigstring_set _ | Pstring_load _ | Pbytes_load _ | Pbytes_set _
-    | Pbswap16 | Pbbswap _ | Pint_as_pointer | _ ->
-      let msg =
-        Format.asprintf "TODO prim %a" Printclambda_primitives.primitive prim
-      in
-      if ignore_unimplemented then begin
-        Format.eprintf "%s@." msg;
-        unimplemented args
-      end
-      else failwith msg
+    | Pbigstring_set _ | Pint_as_pointer ->
+      unimplemented
+        (Format.asprintf "%a" Printclambda_primitives.primitive prim)
+    | Pread_symbol _ | Psequand | Psequor ->
+      Misc.fatal_errorf "Unexpected primitive in Flambda code: %a"
+        Printclambda_primitives.primitive prim
 
   let conv_functions ~top_env (flambda : Flambda.program) =
     let constant_sets =
@@ -1558,13 +1915,6 @@ module Conv = struct
             function_decls.funs decls )
       []
       (Flambda_utils.all_sets_of_closures flambda)
-
-  let block_float_type name size : Decl.t list =
-    let fields = List.init size (fun _ -> Type.F64) in
-    let sub : Type.Var.t option =
-      if size = 0 then None else Some (BlockFloat { size = size - 1 })
-    in
-    [ Decl.Type (name, Struct { sub; fields = (* size *) I16 :: fields }) ]
 
   let gen_closure_type ~arity : Type.descr =
     let head : Type.atom list =
@@ -1768,18 +2118,13 @@ module Conv = struct
         Linkage_name.to_string
         @@ Compilation_unit.get_linkage_name (Symbol.compilation_unit sym)
     in
-    let name = Wident.acceptable_string (WSymbol.export_name sym) in
-    Const.Import { typ = ref_eq; module_; name }
+    Const.Import
+      { typ = ref_eq; mut = false; module_; name = WSymbol.export_name sym }
 
   let func_import ({ id; arity } : Func_import.t) =
     let module_ =
       Linkage_name.to_string
       @@ Compilation_unit.get_linkage_name (Closure_id.get_compilation_unit id)
-    in
-    let name =
-      let name, n = Variable.unique_name_id (Closure_id.unwrap id) in
-      Format.asprintf "%s_%i" name n
-      (* Func_id.name (Func_id.of_closure_id id) *)
     in
     let params = List.init arity (fun _ -> ref_eq) @ [ Type.Rvar Env ] in
     Func.Import
@@ -1787,7 +2132,7 @@ module Conv = struct
       ; result = Exceptions.func_result_type [ ref_eq ]
       ; typ = Some (Func { arity })
       ; module_
-      ; name
+      ; name = Func_id.name (Func_id.of_closure_id id)
       }
 
   let func_1_and_env =
@@ -1819,8 +2164,20 @@ module Conv = struct
   let string_type =
     Decl.Type (Type.Var.String, Type.Array { sub = None; fields = I8 })
 
+  let gen_block_type = Decl.Type (Type.Var.Gen_block, Block.gen_block)
+
   let array_type =
-    Decl.Type (Type.Var.Array, Type.Array { sub = None; fields = ref_eq })
+    Decl.Type
+      (Type.Var.Array, Type.Array { sub = Some Gen_block; fields = ref_eq })
+
+  let exn_imports =
+    let import name typ ~mut =
+      let descr =
+        Const.Import { typ; mut; module_ = runtime_module; name = Global.name name }
+      in
+      Decl.Const { name; export = None; descr }
+    in
+    [ import exn_pending I32 ~mut:true; import exn_value ref_eq ~mut:true ]
 
   let floatarray_type =
     Decl.Type (Type.Var.FloatArray, Type.Array { sub = None; fields = F64 })
@@ -1902,12 +2259,6 @@ module Conv = struct
         ~decl:Block.type_decl ~decls
     in
     let decls =
-      define_types_smaller
-        ~max_size:(Arity.Set.max_elt !State.block_float_sizes)
-        ~name:(fun size -> Type.Var.BlockFloat { size })
-        ~decl:block_float_type ~decls
-    in
-    let decls =
       Arity.Set.fold
         (fun arity decls ->
             let ms = List.init arity (fun i -> i) in
@@ -1945,7 +2296,6 @@ module Conv = struct
             c_import_type descr :: decls )
         !State.c_import_func_types decls
     in
-    let decls = Block.gen_block_decl @ decls in
     let decls =
       Arity.Set.fold
         (fun arity decls ->
@@ -1966,7 +2316,8 @@ module Conv = struct
     in
     let decls =
       float_type :: int32_type :: int64_type :: nativeint_type :: string_type
-      :: array_type :: floatarray_type :: func_1_and_env :: decls
+      :: gen_block_type :: array_type :: floatarray_type :: func_1_and_env
+      :: (exn_imports @ decls)
     in
     decls
 end
@@ -2047,7 +2398,7 @@ module ToWasm = struct
     | Struct_get_packed { typ; field; extend } ->
       C.struct_get_packed extend typ field arg
     | Ref_cast_i31 -> Cst.node "ref.cast" [ Cst.node "ref" [Cst.atom "i31"]; arg ]
-    | Is_i31 -> Cst.node "ref.test" [ Cst.node "ref" [Cst.atom "i31"]; arg ]
+    | Ref_test typ -> Cst.node "ref.test" [ C.reft typ; arg ]
     | Array_len t -> C.array_len t arg
     | Reinterpret { from_type; to_type } ->
       let name =
@@ -2064,9 +2415,9 @@ module ToWasm = struct
           (size_name from_type) (sign_name sign)
       in
       Cst.node name [ arg ]
-    | Trunc { from_type; to_type; sign } ->
+    | Trunc_sat { from_type; to_type; sign } ->
       let name =
-        Printf.sprintf "i%s.trunc_f%s_%s" (size_name to_type)
+        Printf.sprintf "i%s.trunc_sat_f%s_%s" (size_name to_type)
           (size_name from_type) (sign_name sign)
       in
       Cst.node name [ arg ]
@@ -2097,7 +2448,13 @@ module ToWasm = struct
 
   let group e = match e with [ v ] -> v | _ -> C.group_block [ ref_eq ] e
 
-  let rec conv_expr (expr : Expr.t) : Cst.t list =
+  let rec ends_with_if (expr : Expr.t) =
+    match expr with
+    | If_then_else _ -> true
+    | Let { body; _ } | Let2 { body; _ } | Seq (_, body) -> ends_with_if body
+    | _ -> false
+
+  let rec conv_expr ?if_chain (expr : Expr.t) : Cst.t list =
     match expr with
     | Var v -> [ C.local_get v ]
     | Binop (op, (arg1, arg2)) ->
@@ -2109,12 +2466,12 @@ module ToWasm = struct
     | Unop (op, arg) -> [ conv_unop op (conv_expr_group arg) ]
     | Let { var; typ = _; defining_expr; body } ->
       C.local_set (Expr.Local.V var) (conv_expr_group defining_expr)
-      :: conv_expr body
+      :: conv_expr ?if_chain body
     | Let2 { var1; typ1 = _; var2; typ2 = _; defining_expr; body } ->
       C.local_set (Expr.Local.V var1)
         (C.local_set (Expr.Local.V var2)
             (conv_expr_group defining_expr))
-      :: conv_expr body
+      :: conv_expr ?if_chain body
     | I32 i -> [ C.i32 i ]
     | I64 i -> [ C.i64 i ]
     | F64 f -> [ C.f64 f ]
@@ -2125,6 +2482,8 @@ module ToWasm = struct
       let size = List.length fields in
       let fields = List.map conv_expr_group fields in
       [ C.array_new_canon_fixed typ size fields ]
+    | Array_new { typ; init; len } ->
+      [ C.array_new typ ~init:(conv_expr_group init) ~len ]
     | Ref_func fid -> [ C.ref_func fid ]
     | Call_ref { typ; args; func; tail } ->
       let args = List.map conv_expr_group args @ [ conv_expr_group func ] in
@@ -2139,12 +2498,23 @@ module ToWasm = struct
     | Global_get g -> [ C.global_get g ]
     | Seq (effects, last) ->
       let effects = List.map conv_no_value effects in
-      let last = conv_expr last in
+      let last = conv_expr ?if_chain last in
       List.flatten effects @ last
-    | If_then_else { cond; if_expr; else_expr } ->
-      [ C.if_then_else [ ref_eq ] (conv_expr_group cond) (conv_expr if_expr)
-          (conv_expr else_expr)
-      ]
+    | If_then_else { cond; if_expr; else_expr } -> begin
+        match if_chain with
+        | Some cont ->
+          C.if_then_else [] (conv_expr_group cond)
+            [ C.br cont [ conv_expr_group if_expr ] ]
+            []
+          :: conv_expr ~if_chain:cont else_expr
+        | None when ends_with_if else_expr ->
+          let cont = Block_id.fresh "if_chain" in
+          [ C.block cont [ ref_eq ] (conv_expr ~if_chain:cont expr) ]
+        | None ->
+          [ C.if_then_else [ ref_eq ] (conv_expr_group cond)
+              (conv_expr if_expr) (conv_expr else_expr)
+          ]
+      end
     | Let_cont { cont; params; handler; body } -> begin
         let result_types = List.map snd params in
         let fallthrough = Block_id.not_id cont in
@@ -2163,9 +2533,6 @@ module ToWasm = struct
         in
         [ C.block fallthrough [ ref_eq ] (body :: handler) ]
       end
-    | Br_on_cast { value; typ; if_cast; if_else } ->
-      [ C.drop (C.br_on_cast if_cast typ (conv_expr_group value)) ]
-      @ conv_expr if_else
     | Br_if { cond; if_true; if_else } ->
       [ C.br_if if_true (conv_expr_group cond) ] @ conv_expr if_else
     | Br_table { cond; cases; default } ->
@@ -2194,6 +2561,11 @@ module ToWasm = struct
           ; conv_expr_group value
           ]
       ]
+    | Array_copy { typ; dst; dst_offset; src; len } ->
+      [ C.array_copy typ ~dst:(conv_expr_group dst) ~dst_offset
+          ~src:(conv_expr_group src) ~len
+      ]
+    | Global_set (g, e) -> [ C.global_set g (conv_expr_group e) ]
     | NV_binop (op, (arg1, arg2)) ->
       conv_nv_binop op (conv_expr_group arg1) (conv_expr_group arg2)
     | Loop { cont; body } -> [ C.loop cont [] (conv_no_value body) ]
@@ -2218,6 +2590,8 @@ module ToWasm = struct
 
   and conv_no_return (nr : Expr.no_return) =
     match nr with
+    | NR_seq (effects, last) ->
+      List.concat_map conv_no_value effects @ conv_no_return last
     | NR_br_table { cond; cases; default } ->
       [ C.br_table (conv_expr_group cond) (cases @ [ default ]) ]
     | NR_let_cont { cont; params; handler; body } ->
@@ -2269,8 +2643,9 @@ module ToWasm = struct
         [ C.array_new_canon_fixed typ size (List.map field fields) ]
     | Expr { typ; e } ->
       C.global (Global.name name) export_name (C.type_atom typ) (conv_expr e)
-    | Import { typ; module_; name = import_name } ->
-      C.global_import (Global.name name) (C.type_atom typ) module_ import_name
+    | Import { typ; mut; module_; name = import_name } ->
+      C.global_import (Global.name name) ~mut (C.type_atom typ) module_
+        import_name
 
   let conv_func name (func : Func.t) =
     match func with

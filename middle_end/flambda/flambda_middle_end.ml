@@ -222,19 +222,12 @@ let lambda_to_clambda ~backend ~prefixname ~ppf_dump
   in
   let export = Build_export_info.build_transient ~backend program in
 
-  let do_wasm =
-    match Sys.getenv_opt "WASM" with
-    | None -> false
-    | Some _ -> true
-  in
   let wasm_contents =
-    try
-      Some (
-        Profile.record_call "emit_wat" (fun () ->
-            Emit_wat.emit ~to_file:do_wasm ~output_prefix:prefixname program))
-    with Failure s ->
-      Format.eprintf "No wasm generated@.%s@." s;
-      None
+    if not Wstate.enabled then None
+    else Some (
+      Profile.record_call "emit_wat" (fun () ->
+          Emit_wat.emit ~to_file:Wstate.write_unit_wat
+            ~output_prefix:prefixname program))
   in
   let clambda, preallocated_blocks, constants =
     Profile.record_call "backend" (fun () ->

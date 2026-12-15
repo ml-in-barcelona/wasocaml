@@ -1,0 +1,39 @@
+name: Wasm
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Binaryen
+        run: npm install --global binaryen@132.0.0
+      - name: Configure
+        run: >-
+          ./configure --enable-flambda --disable-ocamldoc --disable-debugger
+          --disable-stdlib-manpages --prefix="$RUNNER_TEMP/wasocaml"
+      - name: Build
+        run: make -j"$(nproc)" world.opt
+      - name: Install
+        run: make install
+      - name: Compare Wasm programs with native ones
+        run: wasm/test/check.sh -o "$RUNNER_TEMP/wasocaml/bin/ocamlopt" -d "$RUNNER_TEMP/check"
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs
+          path: |
+            ${{ runner.temp }}/check/**/compile.log
+            ${{ runner.temp }}/check/**/*.err

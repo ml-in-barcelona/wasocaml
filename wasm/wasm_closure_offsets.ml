@@ -19,6 +19,7 @@
 type function_accessor =
   { field : int
   ; recursive_set : bool
+  ; constant : bool
   ; arity : int
   ; set : Set_of_closures_id.t
   }
@@ -81,6 +82,7 @@ let add_closure_offsets result ~constant
     let fun_accessor =
       { field = fun_offset
       ; recursive_set = false
+      ; constant
       ; arity
       ; set = function_decls.set_of_closures_id
       }
@@ -111,6 +113,7 @@ let add_closure_offsets result ~constant
         { field = env_pos
         ; set = function_decls.set_of_closures_id
         ; arity
+        ; constant
         ; recursive_set = true
         }
       in
@@ -161,9 +164,7 @@ let merge a b =
   in
   { function_accessors; free_variable_accessors; set_of_closures_id_types }
 
-let import_for_pack ~pack_units:_ ~pack:_ _t =
-  Format.eprintf "TODO wasm import_for_pack";
-  empty
+let import_for_pack ~pack_units:_ ~pack:_ _t = empty
 
 let compute (program : Flambda.program) =
   let state = ref empty in

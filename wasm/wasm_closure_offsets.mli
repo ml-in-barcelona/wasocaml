@@ -22,6 +22,7 @@
 type function_accessor = private
   { field : int
   ; recursive_set : bool
+  ; constant : bool
   ; arity : int
   ; set : Set_of_closures_id.t
   }
