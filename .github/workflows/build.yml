@@ -36,7 +36,7 @@ jobs:
 # We then upload the compiler tree as a build artifact to enable re-use in
 # subsequent jobs.
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       manual_changed: ${{ steps.manual.outputs.manual_changed }}
     steps:
@@ -84,7 +84,7 @@ jobs:
   normal:
     name: ${{ matrix.name }}
     needs: [build, config]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         include:
@@ -163,7 +163,7 @@ jobs:
 
 # macOS build+testsuite run, and other Linux configurations (-O0, etc.)
   config:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       full-matrix: ${{ steps.full.outputs.result }}
       jobs: ${{ steps.jobs.outputs.result }}
@@ -189,7 +189,7 @@ jobs:
           script: |
             // # Default jobs: Linux -O0, Linux arm64 & macOS
             let jobs = [
-              {name: 'linux-O0', os: 'ubuntu-latest',
+              {name: 'linux-O0', os: 'ubuntu-24.04',
                config_arg: "CFLAGS='-O0'"},
               {name: 'linux-arm64', os: 'ubuntu-24.04-arm',
                config_arg: '--with-target-sh=exe --enable-runtime-search-target=fallback',
@@ -213,12 +213,12 @@ jobs:
                 console.log('Full matrix requested');
                 // # Add "static", "minimal" and "unsuffixed" jobs
                 jobs = jobs.concat([
-                  {name: 'static', os: 'ubuntu-latest',
+                  {name: 'static', os: 'ubuntu-24.04',
                    config_arg: '--disable-native-toplevel --disable-shared',
                    'test-in-prefix': true},
-                  {name: 'minimal', os: 'ubuntu-latest',
+                  {name: 'minimal', os: 'ubuntu-24.04',
                    config_arg: '--disable-native-toplevel --disable-native-compiler --disable-shared --disable-debug-runtime --disable-instrumented-runtime --disable-systhreads --disable-str-lib --disable-unix-lib --disable-ocamldoc'},
-                  {name: 'unsuffixed', os: 'ubuntu-latest',
+                  {name: 'unsuffixed', os: 'ubuntu-24.04',
                    config_arg: '--disable-suffixing',
                    'test-in-prefix': true}]);
               }
@@ -296,7 +296,7 @@ jobs:
           MAKE_ARG=-j OCAMLRUNPARAM=b,v=0 bash -xe tools/ci/actions/runner.sh re-test-in-prefix
 
   i386:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: config
     container:
       image: debian:13
