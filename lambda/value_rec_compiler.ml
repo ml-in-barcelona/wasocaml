@@ -782,7 +782,7 @@ let compile_alloc size =
   | Float_record size ->
       alloc alloc_float_record_prim size
   | Array size ->
-      alloc alloc_array_prim size
+      alloc (if !Clflags.native_code then alloc_array_prim else alloc_prim) size
   | Lazy_block ->
       Lprim(Pccall alloc_lazy_prim,
             [Lambda.lambda_unit],

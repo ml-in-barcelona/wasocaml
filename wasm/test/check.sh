@@ -3,24 +3,26 @@
 set -u
 
 usage() {
-  echo "usage: $0 [-o OCAMLOPT] [-n NODE] [-d OUTDIR] [-j JOBS] [FILE.ml | DIR ...]"
-  echo "Compiles each file, then compares the Wasm program with the native one,"
-  echo "and with the one that WASM=only gives."
+  echo "usage: $0 -o WASOCAML [-r OCAMLOPT] [-n NODE] [-d OUTDIR] [-j JOBS] [FILE.ml | DIR ...]"
+  echo "Compiles each file with WASOCAML, the ocamlopt of this repository, and with"
+  echo "OCAMLOPT, a native one of the same version. Then compares the two programs."
   echo "The files of a DIR are compiled separately, then linked."
   echo "OCAMLOPTFLAGS replaces the default flags, -O3."
   exit 2
 }
 
 here=$(cd "$(dirname "$0")" && pwd)
+WASOCAML=
 OCAMLOPT=ocamlopt
 NODE=node
 OUT=
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 [ "$JOBS" -gt 16 ] && JOBS=16
 
-while getopts "o:n:d:j:h" opt; do
+while getopts "o:r:n:d:j:h" opt; do
   case $opt in
-    o) OCAMLOPT=$OPTARG ;;
+    o) WASOCAML=$OPTARG ;;
+    r) OCAMLOPT=$OPTARG ;;
     n) NODE=$OPTARG ;;
     d) OUT=$OPTARG ;;
     j) JOBS=$OPTARG ;;
@@ -28,6 +30,7 @@ while getopts "o:n:d:j:h" opt; do
   esac
 done
 shift $((OPTIND - 1))
+[ -n "$WASOCAML" ] || usage
 
 if [ $# -eq 0 ]; then
   set -- "$here"/*.ml "$here"/regress/*.ml
@@ -47,16 +50,16 @@ fi
 mkdir -p "$OUT"
 
 compile() {
-  local ml files
-  if [ ! -d "$1" ]; then
-    timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS "$(basename "$1")"
+  local ml files compiler=$1 output=$2
+  if [ ! -d "$3" ]; then
+    timeout 600 "$compiler" $OCAMLOPTFLAGS "$(basename "$3")" -o "$output"
     return
   fi
-  files=$("$OCAMLOPT" -depend -sort *.ml) || return 1
+  files=$("$compiler" -depend -sort *.ml) || return 1
   for ml in $files; do
-    timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS -c "$ml" || return 1
+    timeout 600 "$compiler" $OCAMLOPTFLAGS -c "$ml" || return 1
   done
-  timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS ${files//.ml/.cmx}
+  timeout 600 "$compiler" $OCAMLOPTFLAGS ${files//.ml/.cmx} -o "$output"
 }
 
 check() {
@@ -67,23 +70,12 @@ check() {
   if [ -d "$file" ]; then cp "$file"/*.ml "$dir"; else cp "$file" "$dir"; fi
   cd "$dir" || return 1
   rm -f a.out a.out.wasm a.out.wat
-  if ! compile "$file" > compile.log 2>&1; then
+  if ! compile "$OCAMLOPT" a.out "$file" > native.log 2>&1; then
+    echo "FAIL $name: native compilation failed, see $dir/native.log"
+    return 1
+  fi
+  if ! compile "$WASOCAML" a.out.wasm "$file" > compile.log 2>&1; then
     echo "FAIL $name: compilation failed, see $dir/compile.log"
-    return 1
-  fi
-  if [ ! -s a.out.wasm ]; then
-    echo "FAIL $name: no a.out.wasm, see $dir/compile.log"
-    return 1
-  fi
-  rm -rf only
-  mkdir only
-  cp ./*.ml only
-  if ! (cd only && WASM=only compile "$file") > only.log 2>&1; then
-    echo "FAIL $name: compilation with WASM=only failed, see $dir/only.log"
-    return 1
-  fi
-  if ! cmp -s a.out.wasm only/a.out; then
-    echo "FAIL $name: WASM=only gives another program, see $dir/only"
     return 1
   fi
   timeout 300 ./a.out > native.out 2> native.err
@@ -111,7 +103,7 @@ check() {
 }
 
 export -f compile check
-export here OCAMLOPT NODE OUT
+export here WASOCAML OCAMLOPT NODE OUT
 export OCAMLOPTFLAGS=${OCAMLOPTFLAGS--O3}
 ulimit -s 65000 2>/dev/null || ulimit -s "$(ulimit -H -s)" 2>/dev/null
 

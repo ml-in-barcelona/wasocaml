@@ -63,7 +63,7 @@ let flambda i backend Typedtree.{structure; coercion; _} =
               code;
             }
           in
-          Asmgen.compile_implementation
+          Asmgen.compile_implementation_wasm
             ~backend
             ~prefixname:(Unit_info.prefix i.target)
             ~middle_end:Flambda_middle_end.lambda_to_clambda

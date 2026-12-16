@@ -2715,7 +2715,6 @@ asmcomp/afl_instrument.cmi : \
     lambda/debuginfo.cmi \
     asmcomp/cmm.cmi
 asmcomp/asmgen.cmo : \
-    wasm/wstate.cmo \
     parsing/unit_info.cmi \
     lambda/translmod.cmi \
     asmcomp/split.cmi \
@@ -2761,7 +2760,6 @@ asmcomp/asmgen.cmo : \
     middle_end/backend_intf.cmi \
     asmcomp/asmgen.cmi
 asmcomp/asmgen.cmx : \
-    wasm/wstate.cmx \
     parsing/unit_info.cmx \
     lambda/translmod.cmx \
     asmcomp/split.cmx \
@@ -2815,7 +2813,6 @@ asmcomp/asmgen.cmi : \
     middle_end/clambda.cmi \
     middle_end/backend_intf.cmi
 asmcomp/asmlibrarian.cmo : \
-    wasm/wstate.cmo \
     utils/misc.cmi \
     parsing/location.cmi \
     utils/load_path.cmi \
@@ -2827,12 +2824,10 @@ asmcomp/asmlibrarian.cmo : \
     file_formats/cmx_format.cmi \
     utils/clflags.cmi \
     middle_end/clambda.cmi \
-    utils/ccomp.cmi \
     asmcomp/asmlink.cmi \
     asmcomp/asmgen.cmi \
     asmcomp/asmlibrarian.cmi
 asmcomp/asmlibrarian.cmx : \
-    wasm/wstate.cmx \
     utils/misc.cmx \
     parsing/location.cmx \
     utils/load_path.cmx \
@@ -2844,7 +2839,6 @@ asmcomp/asmlibrarian.cmx : \
     file_formats/cmx_format.cmi \
     utils/clflags.cmx \
     middle_end/clambda.cmx \
-    utils/ccomp.cmx \
     asmcomp/asmlink.cmx \
     asmcomp/asmgen.cmx \
     asmcomp/asmlibrarian.cmi
@@ -2852,7 +2846,6 @@ asmcomp/asmlibrarian.cmi : \
     utils/linkdeps.cmi \
     utils/format_doc.cmi
 asmcomp/asmlink.cmo : \
-    wasm/wstate.cmo \
     asmcomp/thread_sanitizer.cmi \
     lambda/runtimedef.cmi \
     utils/profile.cmi \
@@ -2875,7 +2868,6 @@ asmcomp/asmlink.cmo : \
     asmcomp/asmgen.cmi \
     asmcomp/asmlink.cmi
 asmcomp/asmlink.cmx : \
-    wasm/wstate.cmx \
     asmcomp/thread_sanitizer.cmx \
     lambda/runtimedef.cmx \
     utils/profile.cmx \
@@ -4940,6 +4932,7 @@ lambda/value_rec_compiler.cmo : \
     lambda/lambda.cmi \
     typing/ident.cmi \
     lambda/debuginfo.cmi \
+    utils/clflags.cmi \
     parsing/asttypes.cmi \
     lambda/value_rec_compiler.cmi
 lambda/value_rec_compiler.cmx : \
@@ -4950,6 +4943,7 @@ lambda/value_rec_compiler.cmx : \
     lambda/lambda.cmx \
     typing/ident.cmx \
     lambda/debuginfo.cmx \
+    utils/clflags.cmx \
     parsing/asttypes.cmx \
     lambda/value_rec_compiler.cmi
 lambda/value_rec_compiler.cmi : \
@@ -5148,13 +5142,11 @@ wasm/wstate.cmo : \
     wasm/wtype.cmo \
     middle_end/symbol.cmi \
     typing/primitive.cmi \
-    utils/config.cmi \
     middle_end/flambda/base_types/closure_id.cmi
 wasm/wstate.cmx : \
     wasm/wtype.cmx \
     middle_end/symbol.cmx \
     typing/primitive.cmx \
-    utils/config.cmx \
     middle_end/flambda/base_types/closure_id.cmx
 wasm/wtype.cmo : \
     middle_end/flambda/base_types/set_of_closures_id.cmi \
@@ -5485,13 +5477,11 @@ middle_end/flambda/build_export_info.cmi : \
     middle_end/flambda/export_info.cmi \
     middle_end/backend_intf.cmi
 middle_end/flambda/closure_conversion.cmo : \
-    wasm/wstate.cmo \
     middle_end/variable.cmi \
     middle_end/flambda/base_types/tag.cmi \
     middle_end/symbol.cmi \
     middle_end/flambda/base_types/static_exception.cmi \
     lambda/simplif.cmi \
-    typing/primitive.cmi \
     typing/predef.cmi \
     middle_end/flambda/parameter.cmi \
     utils/numbers.cmi \
@@ -5517,13 +5507,11 @@ middle_end/flambda/closure_conversion.cmo : \
     middle_end/backend_intf.cmi \
     middle_end/flambda/closure_conversion.cmi
 middle_end/flambda/closure_conversion.cmx : \
-    wasm/wstate.cmx \
     middle_end/variable.cmx \
     middle_end/flambda/base_types/tag.cmx \
     middle_end/symbol.cmx \
     middle_end/flambda/base_types/static_exception.cmx \
     lambda/simplif.cmx \
-    typing/primitive.cmx \
     typing/predef.cmx \
     middle_end/flambda/parameter.cmx \
     utils/numbers.cmx \
@@ -5875,7 +5863,6 @@ middle_end/flambda/flambda_iterators.cmi : \
     middle_end/symbol.cmi \
     middle_end/flambda/flambda.cmi
 middle_end/flambda/flambda_middle_end.cmo : \
-    wasm/wstate.cmo \
     wasm/wasm_closure_offsets.cmi \
     utils/warnings.cmi \
     middle_end/variable.cmi \
@@ -5913,7 +5900,6 @@ middle_end/flambda/flambda_middle_end.cmo : \
     middle_end/backend_intf.cmi \
     middle_end/flambda/flambda_middle_end.cmi
 middle_end/flambda/flambda_middle_end.cmx : \
-    wasm/wstate.cmx \
     wasm/wasm_closure_offsets.cmx \
     utils/warnings.cmx \
     middle_end/variable.cmx \
@@ -6863,7 +6849,6 @@ middle_end/flambda/simple_value_approx.cmi : \
     middle_end/flambda/base_types/closure_origin.cmi \
     middle_end/flambda/base_types/closure_id.cmi
 middle_end/flambda/simplify_boxed_integer_ops.cmo : \
-    wasm/wstate.cmo \
     middle_end/flambda/simplify_common.cmi \
     middle_end/flambda/simplify_boxed_integer_ops_intf.cmi \
     middle_end/flambda/simple_value_approx.cmi \
@@ -6873,7 +6858,6 @@ middle_end/flambda/simplify_boxed_integer_ops.cmo : \
     middle_end/clambda_primitives.cmi \
     middle_end/flambda/simplify_boxed_integer_ops.cmi
 middle_end/flambda/simplify_boxed_integer_ops.cmx : \
-    wasm/wstate.cmx \
     middle_end/flambda/simplify_common.cmx \
     middle_end/flambda/simplify_boxed_integer_ops_intf.cmi \
     middle_end/flambda/simple_value_approx.cmx \
@@ -6890,7 +6874,6 @@ middle_end/flambda/simplify_boxed_integer_ops_intf.cmi : \
     middle_end/flambda/flambda.cmi \
     middle_end/clambda_primitives.cmi
 middle_end/flambda/simplify_common.cmo : \
-    wasm/wstate.cmo \
     middle_end/flambda/simple_value_approx.cmi \
     lambda/lambda.cmi \
     utils/int_replace_polymorphic_compare.cmi \
@@ -6898,7 +6881,6 @@ middle_end/flambda/simplify_common.cmo : \
     middle_end/flambda/effect_analysis.cmi \
     middle_end/flambda/simplify_common.cmi
 middle_end/flambda/simplify_common.cmx : \
-    wasm/wstate.cmx \
     middle_end/flambda/simple_value_approx.cmx \
     lambda/lambda.cmx \
     utils/int_replace_polymorphic_compare.cmx \
@@ -7520,7 +7502,6 @@ driver/optmain.cmx : \
     driver/optmain.cmi
 driver/optmain.cmi :
 driver/optmaindriver.cmo : \
-    wasm/wstate.cmo \
     utils/warnings.cmi \
     utils/profile.cmi \
     asmcomp/proc.cmi \
@@ -7542,7 +7523,6 @@ driver/optmaindriver.cmo : \
     asmcomp/arch.cmi \
     driver/optmaindriver.cmi
 driver/optmaindriver.cmx : \
-    wasm/wstate.cmx \
     utils/warnings.cmx \
     utils/profile.cmx \
     asmcomp/proc.cmx \

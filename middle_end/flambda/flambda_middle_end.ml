@@ -229,10 +229,9 @@ let lambda_to_clambda ~backend ~prefixname ~ppf_dump
           (Compilenv.approx_env ()).wasm_offsets closure_id)
   in
   let wasm_contents =
-    if not Wstate.enabled then None
-    else Some (
+    Some (
       Profile.record_call "emit_wat" (fun () ->
-          Emit_wat.emit ~to_file:Wstate.write_unit_wat
+          Emit_wat.emit ~to_file:!Clflags.keep_asm_file
             ~output_prefix:prefixname ~offsets:wasm_offsets program))
   in
   let clambda, preallocated_blocks, constants =

@@ -15,7 +15,7 @@ let () =
   print_endline (Printexc.to_string Simple);
   Printexc.record_backtrace true;
   Printf.printf "%b\n" (Printexc.backtrace_status ());
-  (try failwith "x" with Failure _ -> print_string (Printexc.get_backtrace ()));
+  (try failwith "x" with Failure _ -> ignore (Printexc.get_backtrace ()));
   Printexc.record_backtrace false
 
 module M = Map.Make (String)

@@ -18,57 +18,52 @@ You need `wasm-merge` in your path. The build is tested with [Binaryen] 132:
 $ npm install --global binaryen@132.0.0
 ```
 
+#### OCaml
+
+Wasocaml only produces Wasm, so a native OCaml 5.5.2 has to build it. Its `ocamlopt` must be in your path, for example from an opam switch:
+
+```shell-session
+$ opam switch create 5.5.2
+```
+
 #### Wasocaml
 
 You can now build and install Wasocaml:
 
 ```shell-session
 $ ./configure --enable-flambda --prefix="$HOME/wasocaml"
-$ make world.opt
-$ make install
+$ make
+$ make installcross
 ```
+
+Keep `$HOME/wasocaml/bin` out of your path: its `ocamlopt` has the same name as the native one.
 
 ### Usage
 
-Running the compiler produces the native program `a.out`, and two Wasm files: `a.out.wasm` (the binary) and `a.out.wat` (the text format).
+The compiler writes the Wasm program to the file that `-o` names, and its text format next to it:
 
 ```shell-session
-$ ~/wasocaml/bin/ocamlopt -O3 file.ml
-$ ls a.out*
-a.out a.out.wasm a.out.wat
+$ ~/wasocaml/bin/ocamlopt -O3 file.ml -o file.wasm
+$ ls file.wa*
+file.wasm file.wat
 ```
 
-Run the Wasm program with Node, from this repository. Node 22 is enough, except for programs that use effects, which need Node 25 or later:
+Run the program with Node, from this repository. Node 22 is enough, except for programs that use effects, which need Node 25 or later:
 
 ```shell-session
-$ node --stack-size=8000 wasm/test/main_node.mjs path/to/a.out.wasm
+$ node --stack-size=8000 wasm/test/main_node.mjs path/to/file.wasm
 ```
 
-Two environment variables change what the compiler does:
+The `.o`, `.a` and `.cmxs` files are empty. Build tools expect them, and Wasm does not need them.
 
-- `WASM=0` builds native code only, and does not need Binaryen. To get the same native code as OCaml 5.5.2 with Flambda, build the whole compiler with it. It leaves Wasm files from an earlier build in place.
-- `WASM=only` builds Wasm only, without an assembler or a C compiler. The option `-o` then names the Wasm file itself, so `-o prog.wasm` gives `prog.wasm` and `prog.wat`. The `.o`, `.a` and `.cmxs` files are empty: build tools such as Dune expect them. Recompile everything when you change this variable.
-- `WASM_OPT` gives the options for `wasm-opt`, which are `-O2` by default. `WASM_OPT=0` skips it: programs link in about two thirds of the time, but are larger and slower.
+Two settings change the output:
 
-### Dune
-
-Use a separate build context for Wasm, in `dune-workspace`. Dune then builds both programs, and runs code generators and other build tools as native code:
-
-```dune
-(lang dune 3.17)
-(context default)
-(context
- (default
-  (name wasm)
-  (host default)
-  (env (_ (env-vars (WASM only))))))
-```
-
-`_build/wasm/main.exe` is the Wasm program. Do not set `WASM=only` for a whole Dune build instead: the project's own build tools would become Wasm programs that cannot run, and Dune's shared cache does not see the variable.
+- `WASM_OPT` in the environment gives the options for `wasm-opt`, which are `-O2` by default. `WASM_OPT=0` skips it: programs link in about two thirds of the time, but are larger and slower.
+- `-S` also writes the Wasm text of each module, such as `file.cmx.wat` for `file.ml`.
 
 ### Tests
 
-`check.sh` compiles each program in `wasm/test` and `wasm/test/regress`, then compares the output and exit code of the Wasm program with the native one, and checks that `WASM=only` gives the same Wasm program. It also runs OCaml's own tests of effects, so it needs Node 25 or later. `wasm/test/regress/melange` holds tests from [Melange]:
+`check.sh` compiles each program in `wasm/test` and `wasm/test/regress` with Wasocaml and with the native `ocamlopt` in your path, then compares their output and exit code. It also runs OCaml's own tests of effects, so it needs Node 25 or later. `wasm/test/regress/melange` holds tests from [Melange]:
 
 ```shell-session
 $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
@@ -77,13 +72,15 @@ $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
 ### Known gaps
 
 - `int` has 31 bits and `nativeint` has 32, as on a 32-bit system. The compiler warns about constants that do not fit, and wraps them.
-- With Wasm on, native code is optimised less, because both come from the same Flambda program. For example, `Sys.word_size` is read at run time.
+- `int_of_float` of a number that does not fit 64 bits, and shifts by more than the size of the integer, give other results than native code. OCaml leaves both unspecified.
 - Effects use JavaScript promise integration, so they need Node 25 or Chrome 137. Programs that use them cannot recurse as deeply in a browser: each fiber, and the main program, has a stack of about 1 MB. Their start code is the export `main`, which the host must call, as `host.mjs` does.
 - Each live fiber has its own stack in the JavaScript engine. 100,000 live fibers take about 650 MB in Node, and two memory mappings each: past the `vm.max_map_count` of Linux, Node aborts. With the common limit of 65530, that is about 32,000 live fibers.
 - `Domain.spawn` is not supported, and raises an exception. Mutexes, atomics and domain-local storage work, for the one domain that exists.
 - Files, standard input, Marshal and signal handlers are not supported. Their functions raise an exception.
 - The only Bigarrays supported are those that `Random` needs: one dimension, `int64`, C layout. Creating any other raises an exception, and so do `sub` and the functions of `Genarray` that read, write or reshape.
-- Programs that need their own C code, Unix or threads do not link, and neither do programs built with `-pack`. Use `WASM=0` to build them as native code only.
+- Programs that need their own C code, Unix or threads do not link. The options `-pack` and `-output-obj` are not supported.
+- Backtraces are empty.
+- `ocamlopt -config` describes the machine that runs the compiler, not Wasm: it gives 63 for `int_size`.
 - Stack overflow ends the program and cannot be caught. Deep recursion, as in `wasm/test/kb.ml`, needs more stack than a browser gives by default.
 - The npm build of `wasm-opt` can run out of stack on a function with a chain of more than about 300 definitions that use each other. Set `WASM_OPT=0` to link such a program.
 - Weak references and ephemerons keep their values alive, and finalisers never run.

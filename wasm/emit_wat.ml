@@ -2021,10 +2021,6 @@ module Conv = struct
         (Unop
             ( Convert { from_type = S32; to_type = S64; sign = S }
             , i32 (arg1 args) ) )
-    | Pccall { prim_name = "caml_sys_const_word_size"; _ } -> i31 (I32 32l)
-    | Pccall { prim_name = "caml_sys_const_int_size"; _ } -> i31 (I32 31l)
-    | Pccall { prim_name = "caml_sys_const_max_wosize"; _ } ->
-      i31 (I32 0x3F_FFFFl)
     | Pccall descr -> ccall env descr args
     | Pmakeblock (tag, _mut, _shape) -> Block.make ~tag args
     | Pmakelazyblock tag -> Block.make ~tag:(Lambda.tag_of_lazy_tag tag) args
@@ -3166,7 +3162,7 @@ end
 let output_wat ppf wat = Format.pp_print_string ppf wat
 
 let output_file ~output_prefix ~module_ =
-  let watfile = output_prefix ^ ".wat" in
+  let watfile = output_prefix ^ ".cmx.wat" in
   let oc = open_out_bin watfile in
   let ppf = Format.formatter_of_out_channel oc in
   Misc.try_finally

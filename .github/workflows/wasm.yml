@@ -10,23 +10,42 @@ permissions:
 
 jobs:
   wasm:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 26
+      - name: Install the timeout command, which macOS does not have
+        if: runner.os == 'macOS'
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
       - name: Install Binaryen
         run: npm install --global binaryen@132.0.0
+      - name: Install OCaml 5.5.2, which builds the compiler and is the reference
+        run: |
+          git fetch --depth 1 https://github.com/ocaml/ocaml.git refs/tags/5.5.2
+          mkdir "$RUNNER_TEMP/ocaml-src"
+          git archive FETCH_HEAD | tar x -C "$RUNNER_TEMP/ocaml-src"
+          cd "$RUNNER_TEMP/ocaml-src"
+          ./configure --disable-ocamldoc --disable-debugger --disable-stdlib-manpages --prefix="$RUNNER_TEMP/ocaml"
+          make -j4
+          make install
+          echo "$RUNNER_TEMP/ocaml/bin" >> "$GITHUB_PATH"
       - name: Configure
         run: >-
           ./configure --enable-flambda --disable-ocamldoc --disable-debugger
           --disable-stdlib-manpages --prefix="$RUNNER_TEMP/wasocaml"
       - name: Build
-        run: make -j"$(nproc)" world.opt
+        run: make -j4
       - name: Install
-        run: make install
+        run: make installcross
       - name: Compare Wasm programs with native ones
         run: wasm/test/check.sh -o "$RUNNER_TEMP/wasocaml/bin/ocamlopt" -d "$RUNNER_TEMP/check"
       - name: Compare them again without wasm-opt
@@ -35,7 +54,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: check-logs
+          name: check-logs-${{ matrix.os }}
           path: |
-            ${{ runner.temp }}/check*/**/compile.log
+            ${{ runner.temp }}/check*/**/*.log
             ${{ runner.temp }}/check*/**/*.err

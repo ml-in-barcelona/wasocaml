@@ -187,19 +187,15 @@ let read_imports filename =
     ~always:(fun () -> close_in ic)
     (fun () -> loop { unresolved = []; can_suspend = false })
 
-let wasm_output output = if Wstate.only then output else output ^ ".wasm"
-
 let wat_output output =
-  let output =
-    if Wstate.only then Option.value ~default:output (Filename.chop_suffix_opt ~suffix:".wasm" output) else output
-  in
-  output ^ ".wat"
+  Option.value ~default:output (Filename.chop_suffix_opt ~suffix:".wasm" output)
+  ^ ".wat"
 
 let remove_outputs output =
   Misc.remove_file (wat_output output);
-  Misc.remove_file (wasm_output output)
+  Misc.remove_file output
 
-let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
+let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output:wasm =
   let tmp_files = ref [] in
   Misc.try_finally
     ~always:(fun () ->
@@ -213,8 +209,7 @@ let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
             | name, Some wat -> tmp_files := out_file (name, wat) :: !tmp_files)
           modules;
         let files = runtime_files @ List.rev !tmp_files in
-        let wasm = wasm_output output in
-        let wat = wat_output output in
+        let wat = wat_output wasm in
         merge files wasm;
         remove_unreachable wasm;
         (match wasm_opt_options () with
@@ -234,8 +229,7 @@ let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
 let report_error ppf = function
   | Missing_wasm name ->
     Format_doc.fprintf ppf
-      "The module %s has no Wasm code: it was built with -pack or WASM=0.@ Set \
-       WASM=0 to link native code only." name
+      "The module %s has no Wasm code" name
   | Missing_runtime filename ->
     Format_doc.fprintf ppf "Cannot find the Wasm runtime file %a"
       Location.Doc.quoted_filename filename
@@ -251,8 +245,7 @@ let report_error ppf = function
       tool code
   | Unresolved_imports names ->
     Format_doc.fprintf ppf
-      "@[<v>The Wasm runtime has no definition of these functions:@,%a@,Set \
-       WASM=0 to link native code only.@]"
+      "@[<v>The Wasm runtime has no definition of these functions:@,%a@]"
       (Format_doc.pp_print_list Format_doc.pp_print_string)
       names
 

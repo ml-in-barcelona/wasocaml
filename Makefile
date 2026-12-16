@@ -27,12 +27,12 @@ include Makefile.common
 include Makefile.best_binaries
 
 .PHONY: defaultentry
-defaultentry: $(DEFAULT_BUILD_TARGET)
+defaultentry: crossopt
 
 include stdlib/StdlibModules
 
 CAMLC = $(BOOT_OCAMLC) $(BOOT_STDLIBFLAGS) -use-prims runtime/primitives
-CAMLOPT=WASM=0 $(OCAMLRUN) ./ocamlopt$(EXE) $(STDLIBFLAGS) -I otherlibs/dynlink
+CAMLOPT=$(OCAMLRUN) ./ocamlopt$(EXE) $(STDLIBFLAGS) -I otherlibs/dynlink
 ARCHES=amd64 arm64 power s390x riscv
 VPATH = utils parsing typing bytecomp file_formats lambda wasm middle_end \
   middle_end/closure middle_end/flambda middle_end/flambda/base_types \
@@ -46,10 +46,11 @@ else
 OCAML_NATDYNLINKOPTS = -ccopt "$(NATDYNLINKOPTS)"
 endif
 
-OC_OCAMLDEPDIRS = $(VPATH)
+OC_OCAMLDEPDIRS = $(filter-out +,$(VPATH))
 
-ifeq "$(WASM)" "only"
-$(error The compiler needs native code: build it without WASM=only)
+ifneq "$(filter world.opt opt.opt opt,$(MAKECMDGOALS))" ""
+$(error This compiler only produces Wasm, so it cannot build itself. \
+  Run make, then make installcross)
 endif
 
 wasm/%: OC_COMMON_COMPFLAGS += -w -70
@@ -1096,7 +1097,7 @@ dynlink_SOURCES = $(addprefix otherlibs/dynlink/,\
 dynlink_LIBRARIES =
 
 otherlibs/dynlink/%: CAMLC = $(BEST_OCAMLC) $(STDLIBFLAGS)
-otherlibs/dynlink/%: CAMLOPT = WASM=0 $(BEST_OCAMLOPT) $(STDLIBFLAGS)
+otherlibs/dynlink/%: CAMLOPT = $(BEST_OCAMLOPT) $(STDLIBFLAGS)
 
 
 otherlibs/dynlink/%/dynlink.cmi: \
@@ -1908,7 +1909,7 @@ OCAMLDOC_LIBCMIS=$(OCAMLDOC_LIBMLIS:.mli=.cmi)
 OCAMLDOC_LIBCMTS=$(OCAMLDOC_LIBMLIS:.mli=.cmt) $(OCAMLDOC_LIBMLIS:.mli=.cmti)
 
 ocamldoc/%: CAMLC = $(BEST_OCAMLC) $(STDLIBFLAGS)
-ocamldoc/%: CAMLOPT = WASM=0 $(BEST_OCAMLOPT) $(STDLIBFLAGS)
+ocamldoc/%: CAMLOPT = $(BEST_OCAMLOPT) $(STDLIBFLAGS)
 
 ifeq "$(SUPPORTS_SHARED_LIBRARIES)" "false"
 # ocamldoc needs a custom runtime when building statically owing to the C stubs
@@ -1993,7 +1994,7 @@ include $(ocamltest_DEPEND_FILES)
 
 ocamltest/%: CAMLC = $(BEST_OCAMLC) $(STDLIBFLAGS)
 
-ocamltest/%: CAMLOPT = WASM=0 $(BEST_OCAMLOPT) $(STDLIBFLAGS)
+ocamltest/%: CAMLOPT = $(BEST_OCAMLOPT) $(STDLIBFLAGS)
 
 ocamltest: ocamltest/ocamltest$(EXE) \
   testsuite/lib/lib.cmo testsuite/lib/testing.cma testsuite/tools/expect$(EXE) \
@@ -2063,7 +2064,7 @@ test_in_prefix_COMMON_LINKFLAGS = \
   -set-runtime-default 'standard_library_default=$(LIBDIR)'
 endif
 
-testsuite/tools/test_in_prefi%: CAMLOPT = WASM=0 $(BEST_OCAMLOPT) $(STDLIBFLAGS)
+testsuite/tools/test_in_prefi%: CAMLOPT = $(BEST_OCAMLOPT) $(STDLIBFLAGS)
 
 testsuite/tools/poisonedruntime$(EXE): testsuite/tools/poisonedruntime.$(O)
 	$(V_MKEXE)$(call MKEXE_VIA_CC,$@,$^)
@@ -3115,10 +3116,7 @@ endif
 .PHONY: .depend
 include .depend
 
-# Include the cross-compiler recipes only when relevant
-ifneq "$(HOST)" "$(TARGET)"
 include Makefile.cross
-endif
 
 Makefile.config Makefile.build_config: config.status
 config.status:

@@ -23,15 +23,16 @@ module C = Inlining_cost
 external swap16 : int -> int = "%bswap16"
 external swap32 : int32 -> int32 = "%bswap_int32"
 external swap64 : int64 -> int64 = "%bswap_int64"
-external swapnative : nativeint -> nativeint = "%bswap_native"
 
-let can_fold_int n =
-  not Wstate.enabled || (n >= -0x4000_0000 && n <= 0x3FFF_FFFF)
+let wrap_int n =
+  let shift = Sys.int_size - 31 in
+  (n lsl shift) asr shift
+
+let unsigned_int n = n land 0x7FFF_FFFF
 
 let const_int_expr expr n =
-  if not (can_fold_int n) then
-    expr, A.value_unknown Other, C.Benefit.zero
-  else if Effect_analysis.no_effects_named expr then
+  let n = wrap_int n in
+  if Effect_analysis.no_effects_named expr then
     let (new_expr, approx) = A.make_const_int_named n in
     new_expr, approx, C.Benefit.remove_code_named expr C.Benefit.zero
   else expr, A.value_int n, C.Benefit.zero

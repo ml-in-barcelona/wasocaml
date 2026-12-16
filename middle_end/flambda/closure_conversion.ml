@@ -106,10 +106,37 @@ let register_const t (constant:Flambda.constant_defining_value) name
   t.declared_symbols <- (symbol, constant) :: t.declared_symbols;
   Symbol symbol, name
 
+let warn_truncated pp_int n ~bits truncated =
+  Format.eprintf
+    "Warning: %s: the integer %a does not fit in %d bits, the Wasm program \
+     uses %a@."
+    (Compilenv.current_unit_name ()) pp_int n bits pp_int truncated
+
+let target_int n =
+  let shift = Sys.int_size - 31 in
+  let truncated = (n lsl shift) asr shift in
+  if n = truncated then n
+  else if n = max_int then 0x3FFF_FFFF
+  else if n = min_int then -0x4000_0000
+  else begin
+    warn_truncated Format.pp_print_int n ~bits:31 truncated;
+    truncated
+  end
+
+let target_nativeint n =
+  let truncated = Nativeint.of_int32 (Nativeint.to_int32 n) in
+  if Nativeint.equal n truncated then n
+  else if Nativeint.equal n Nativeint.max_int then 0x7FFF_FFFFn
+  else if Nativeint.equal n Nativeint.min_int then -0x8000_0000n
+  else begin
+    warn_truncated (fun ppf -> Format.fprintf ppf "%nin") n ~bits:32 truncated;
+    truncated
+  end
+
 let rec declare_const t (const : Lambda.structured_constant)
     : Flambda.constant_defining_value_block_field * Internal_variable_names.t =
   match const with
-  | Const_int c -> (Const (Int c), Names.const_int)
+  | Const_int c -> (Const (Int (target_int c)), Names.const_int)
   | Const_char c -> (Const (Char c), Names.const_char)
   | Const_float c ->
     register_const t
@@ -122,7 +149,8 @@ let rec declare_const t (const : Lambda.structured_constant)
     register_const t (Allocated_const (Int64 c))
       Names.const_int64
   | Const_nativeint c ->
-    register_const t (Allocated_const (Nativeint c)) Names.const_nativeint
+    register_const t (Allocated_const (Nativeint (target_nativeint c)))
+      Names.const_nativeint
   | Const_immstring c ->
     register_const t (Allocated_const (Immutable_string c))
       Names.const_immstring
@@ -382,12 +410,6 @@ let rec close t env (lam : Lambda.lambda) : Flambda.t =
       (name_expr
         (Prim (Praise kind, [arg_var], dbg))
         ~name:Names.raise)
-  | Lprim (Pctconst Word_size, [arg], loc) when Wstate.enabled ->
-      close_target_constant t env "caml_sys_const_word_size" arg loc
-  | Lprim (Pctconst Int_size, [arg], loc) when Wstate.enabled ->
-      close_target_constant t env "caml_sys_const_int_size" arg loc
-  | Lprim (Pctconst Max_wosize, [arg], loc) when Wstate.enabled ->
-      close_target_constant t env "caml_sys_const_max_wosize" arg loc
   | Lprim (Pctconst c, [arg], _loc) ->
       let module Backend = (val t.backend) in
       let cst f v =
@@ -617,10 +639,6 @@ and close_functions t external_env function_declarations : Flambda.named =
       ~direct_call_surrogates:Variable.Map.empty
   in
   Set_of_closures set_of_closures
-
-and close_target_constant t env name arg loc =
-  let descr = Primitive.simple ~name ~arity:1 ~alloc:false in
-  close t env (Lambda.Lprim (Pccall descr, [arg], loc))
 
 and close_list t sb l = List.map (close t sb) l
 

@@ -24,8 +24,8 @@ module Backend = struct
   let really_import_approx = Import_approx.really_import_approx
   let import_symbol = Import_approx.import_symbol
 
-  let size_int = Arch.size_int
-  let big_endian = Arch.big_endian
+  let size_int = 4
+  let big_endian = false
 
   let max_sensible_number_of_arguments =
     (* The "-1" is to allow for a potential closure environment parameter. *)
@@ -84,9 +84,9 @@ let main argv ppf =
           (String.concat "|"
              (P.available_pass_names ~filter:(fun _ -> true) ~native:true))
     end;
-    if Wstate.only && (!make_package || !output_c_object) then
+    if !make_package || !output_c_object then
       Compenv.fatal "Options -pack and -output-obj need native code, \
-                     which WASM=only leaves out";
+                     which this compiler does not produce";
     if !make_archive then begin
       Compmisc.init_path ();
       let target = Compenv.extract_output !output_name in
@@ -105,10 +105,8 @@ let main argv ppf =
     else if !shared then begin
       Compmisc.init_path ();
       let target = Compenv.extract_output !output_name in
-      if Wstate.only then Asmgen.write_empty_file target
-      else Compmisc.with_ppf_dump ~file_prefix:target (fun ppf_dump ->
-        Asmlink.link_shared ~ppf_dump
-          (Compenv.get_objfiles ~with_ocamlparam:false) target);
+      Asmlink.check_plugin (Compenv.get_objfiles ~with_ocamlparam:false);
+      Asmgen.write_empty_file target;
       Warnings.check_fatal ();
     end
     else if not !Compenv.stop_early &&
@@ -129,9 +127,7 @@ let main argv ppf =
           Compenv.default_output !output_name
       in
       Compmisc.init_path ();
-      Compmisc.with_ppf_dump ~file_prefix:target (fun ppf_dump ->
-          let objs = Compenv.get_objfiles ~with_ocamlparam:true in
-          Asmlink.link ~ppf_dump objs target);
+      Asmlink.link_wasm (Compenv.get_objfiles ~with_ocamlparam:true) target;
       Warnings.check_fatal ();
     end;
   with

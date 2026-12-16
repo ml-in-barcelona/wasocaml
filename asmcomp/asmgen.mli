@@ -33,8 +33,18 @@ val compile_implementation
   -> Lambda.program
   -> unit
 
-(** With [WASM=only], this stands for an object file, a library or a plugin. *)
+(** Stands for an object file, a library or a plugin, which build tools expect
+    and Wasm does not use. *)
 val write_empty_file : string -> unit
+
+(** The middle end writes the Wasm code into the unit's .cmx file. *)
+val compile_implementation_wasm
+   : backend:(module Backend_intf.S)
+  -> prefixname:string
+  -> middle_end:middle_end
+  -> ppf_dump:Format.formatter
+  -> Lambda.program
+  -> unit
 
 val compile_implementation_linear :
     Unit_info.t -> unit

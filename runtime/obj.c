@@ -318,11 +318,6 @@ CAMLprim value caml_alloc_dummy_float (value size)
   return caml_alloc (wosize, 0);
 }
 
-CAMLprim value caml_alloc_dummy_array (value size)
-{
-  return caml_alloc_dummy(size);
-}
-
 /* This is a specialized primitive despite being expressible in terms
    of [caml_alloc_dummy], because lambda/Value_rec_compiler recognizes
    calls to this function specifically -- the distinction lets us

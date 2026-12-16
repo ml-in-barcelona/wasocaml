@@ -26,13 +26,13 @@
     [const_boxed_int_expr] takes an additional argument specifying the kind of
     boxed integer to which the given expression evaluates.
 
-    When Wasm is enabled, the same Flambda code is compiled to native code,
-    where [int] has 63 bits, and to Wasm, where it has 31 bits. [can_fold_int]
-    is then false for values that need more than 31 bits. [const_int_expr]
-    returns [expr] unchanged for them; callers must check the operands.
+    An [int] has 31 bits in Wasm, so [const_int_expr] wraps its argument.
 *)
 
-val can_fold_int : int -> bool
+val wrap_int : int -> int
+
+(** The 31 bits of an [int] in Wasm, as a non-negative number. *)
+val unsigned_int : int -> int
 
 val const_int_expr
    : Flambda.named
@@ -79,4 +79,3 @@ val const_float_comparison_expr
 val swap16 : int -> int
 val swap32 : int32 -> int32
 val swap64 : int64 -> int64
-val swapnative : nativeint -> nativeint

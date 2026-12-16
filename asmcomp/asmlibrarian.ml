@@ -21,7 +21,6 @@ open Cmx_format
 
 type error =
     File_not_found of string
-  | Archiver_error of string
   | Link_error of Linkdeps.error
 
 exception Error of error
@@ -57,11 +56,6 @@ let create_archive file_list lib_name =
     (fun () ->
        output_string outchan cmxa_magic_number;
        let units = List.map read_info file_list in
-       let objfiles = List.map (fun (filename,_) ->
-           let obj_file = Filename.chop_suffix filename ".cmx" ^ ext_obj in
-           if not Wstate.only then Asmlink.check_native_code obj_file;
-           obj_file)
-           units in
        List.iter
          (fun (file_name, (unit, crc)) ->
             Asmlink.check_consistency file_name unit crc)
@@ -82,9 +76,7 @@ let create_archive file_list lib_name =
            lib_ccobjs = !Clflags.ccobjs;
            lib_ccopts = !Clflags.all_ccopts } in
        output_value outchan infos;
-       if Wstate.only then Asmgen.write_empty_file archive_name
-       else if Ccomp.create_archive archive_name objfiles <> 0
-       then raise(Error(Archiver_error archive_name));
+       Asmgen.write_empty_file archive_name
     )
 
 module Style = Misc.Style
@@ -93,8 +85,6 @@ open Format_doc
 let report_error_doc ppf = function
   | File_not_found name ->
       fprintf ppf "Cannot find file %a" Style.inline_code name
-  | Archiver_error name ->
-      fprintf ppf "Error while creating the library %a" Style.inline_code name
   | Link_error e ->
       Linkdeps.report_error_doc ~print_filename:Location.Doc.filename ppf e
 

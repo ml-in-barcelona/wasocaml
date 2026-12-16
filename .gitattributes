@@ -57,7 +57,6 @@ tools/ci                 export-ignore
 .gitmodules              export-ignore
 .mailmap                 export-ignore
 ocaml-variants.install   export-ignore
-ocaml-variants.opam      export-ignore
 
 # No header for text and META files (would be too obtrusive).
 *.md                     typo.missing-header
@@ -115,7 +114,6 @@ build-aux                typo.prune
 # configure is generated so do not check it
 configure                typo.prune
 
-ocaml-variants.opam      typo.prune
 
 ocamldoc/**              typo.long-line=may
 ocamldoc/Changes.txt     typo.missing-header

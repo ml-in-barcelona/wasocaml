@@ -2,15 +2,17 @@ Wasocaml
 --------
 
 - #1: Fix wrong results in the Wasm backend, complete its runtime, and add
-  Wasm regression tests and continuous integration. `WASM=0` builds native
-  code only and `WASM_OPT` sets the options of wasm-opt.
+  Wasm regression tests and continuous integration. `WASM_OPT` sets the
+  options of wasm-opt.
   (David Sancho Moreno)
 
 - Update from OCaml 4.14.1 to OCaml 5.5.2. `Domain.spawn` raises an
   exception in Wasm. Add tests from Melange.
   (David Sancho Moreno)
 
-- Add `WASM=only`, which builds Wasm without native code.
+- Produce Wasm only. OCaml 5.5.2 builds the compiler, with `make` and
+  `make installcross`. The option `-o` names the Wasm file, and `-S` also
+  writes the text of each module.
   (David Sancho Moreno)
 
 - Support effects in Wasm, with JavaScript promise integration.

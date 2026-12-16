@@ -13,16 +13,6 @@ let exception_repr = Multi_return
 
 let pp_wat = false
 
-(** [WASM=0] in the environment asks for native code only, and [WASM=only] for
-    Wasm only: object files are then empty. Any other value also writes the Wasm
-    text of each unit next to its object file. *)
-let enabled, only, write_unit_wat =
-  match Sys.getenv_opt "WASM" with
-  | None -> (Config.flambda, false, false)
-  | Some "0" -> (false, false, false)
-  | Some "only" -> (Config.flambda, Config.flambda, false)
-  | Some _ -> (Config.flambda, false, Config.flambda)
-
 let unmangle_module_name = true
 let uncapitalize_module_name = false
 

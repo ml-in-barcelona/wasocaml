@@ -3,30 +3,35 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [-o OCAMLOPT] [-n NODE] [-d OUTDIR] [-r RUNS] [FILE.ml ...]"
+  echo "usage: $0 -o WASOCAML [-r OCAMLOPT] [-n NODE] [-d OUTDIR] [-c RUNS] [FILE.ml ...]"
   echo "Times each program as Wasm and as native code, with hyperfine and jq."
+  echo "WASOCAML is the ocamlopt of this repository, and OCAMLOPT a native one."
   echo "Ratios leave out the startup time of Node. OCAMLOPTFLAGS replaces -O3."
   echo "plot.py draws the JSON files that this leaves in OUTDIR."
   exit 2
 }
 
 here=$(cd "$(dirname "$0")" && pwd)
+WASOCAML=
 OCAMLOPT=ocamlopt
 NODE=node
 OUT=
 RUNS=5
 
-while getopts "o:n:d:r:h" opt; do
+while getopts "o:r:n:d:c:h" opt; do
   case $opt in
-    o) OCAMLOPT=$OPTARG ;;
+    o) WASOCAML=$OPTARG ;;
+    r) OCAMLOPT=$OPTARG ;;
     n) NODE=$OPTARG ;;
     d) OUT=$OPTARG ;;
-    r) RUNS=$OPTARG ;;
+    c) RUNS=$OPTARG ;;
     *) usage ;;
   esac
 done
 shift $((OPTIND - 1))
-case $OCAMLOPT in */*) OCAMLOPT=$(realpath "$OCAMLOPT") ;; esac
+[ -n "$WASOCAML" ] || usage
+WASOCAML=$(realpath "$(command -v "$WASOCAML")")
+OCAMLOPT=$(realpath "$(command -v "$OCAMLOPT")")
 
 [ $# -gt 0 ] || set -- "$here"/*.ml
 [ -n "$OUT" ] || OUT=$(mktemp -d "${TMPDIR:-/tmp}/wasocaml-bench.XXXXXX")
@@ -47,7 +52,8 @@ for file in "$@"; do
   name=$(basename "$file" .ml)
   mkdir -p "$OUT/$name"
   cp "$file" "$OUT/$name"
-  (cd "$OUT/$name" && "$OCAMLOPT" ${OCAMLOPTFLAGS--O3} "$name.ml" > compile.log 2>&1) ||
+  (cd "$OUT/$name" && "$OCAMLOPT" ${OCAMLOPTFLAGS--O3} "$name.ml" -o a.out &&
+    "$WASOCAML" ${OCAMLOPTFLAGS--O3} "$name.ml" -o a.out.wasm) > "$OUT/$name/compile.log" 2>&1 ||
     { echo "$name: compilation failed, see $OUT/$name/compile.log" >&2; exit 1; }
   time_runs --warmup 1 --runs "$RUNS" --export-json "$OUT/$name.json" \
     -n "OCaml native" "$OUT/$name/a.out" \
