@@ -2521,7 +2521,6 @@ module Conv = struct
       }
 
   let caml_apply n =
-    (* TODO apply direct if right number of arguments *)
     let closure_param = Param.P ("closure", 0) in
     let param_i i = Param.P ("param", i) in
     let params = List.init n (fun i -> (param_i i, ref_eq)) in
@@ -2544,7 +2543,39 @@ module Conv = struct
         let body = build (Expr.Local.V var) (n + 1) params in
         Let { var; typ = Rvar Env; defining_expr = call; body }
     in
-    let body = build (Param closure_param) 0 params in
+    let one_by_one = build (Param closure_param) 0 params in
+    let body : Expr.t =
+      let other_arity = Block_id.fresh "other_arity" in
+      let typ = Type.Var.Gen_closure { arity = n } in
+      let closure : Expr.t = Var (V Closure) in
+      let args =
+        List.map (fun (param, _) : Expr.t -> Var (Param param)) params
+        @ [ closure ]
+      in
+      Let_cont
+        { cont = other_arity
+        ; params = [ (None, ref_eq) ]
+        ; handler = one_by_one
+        ; body =
+            Let
+              { var = Closure
+              ; typ = Rvar typ
+              ; defining_expr =
+                  Br_on_cast_fail
+                    { typ
+                    ; r = Var (Param closure_param)
+                    ; if_fail = other_arity
+                    }
+              ; body =
+                  Call_ref
+                    { typ = Func { arity = n }
+                    ; args
+                    ; func = Closure.get_direct_func closure ~arity:n
+                    ; tail = true
+                    }
+              }
+        }
+    in
     Func.Decl
       { params = (closure_param, Type.Rvar Env) :: params
       ; body = Exceptions.function_body_value body ref_eq
