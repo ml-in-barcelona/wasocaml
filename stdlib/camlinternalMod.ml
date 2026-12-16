@@ -20,6 +20,10 @@ type shape =
   | Module of shape array
   | Value of Obj.t
 
+let shape_count (comps : shape array) = Obj.size (Obj.repr comps)
+let get_shape (comps : shape array) i : shape =
+  Obj.obj (Obj.field (Obj.repr comps) i)
+
 let rec init_mod_field modu i loc shape =
   let init =
     match shape with
@@ -49,10 +53,10 @@ let rec init_mod_field modu i loc shape =
   Obj.set_field modu i init
 
 and init_mod_block loc comps =
-  let length = Array.length comps in
+  let length = shape_count comps in
   let modu = Obj.new_block 0 length in
   for i = 0 to length - 1 do
-    init_mod_field modu i loc comps.(i)
+    init_mod_field modu i loc (get_shape comps i)
   done;
   modu
 
@@ -78,9 +82,9 @@ let rec update_mod_field modu i shape n =
      update_mod_block comps (Obj.field modu i) n
 
 and update_mod_block comps o n =
-  assert (Obj.tag n = 0 && Obj.size n >= Array.length comps);
-  for i = 0 to Array.length comps - 1 do
-    update_mod_field o i comps.(i) (Obj.field n i)
+  assert (Obj.tag n = 0 && Obj.size n >= shape_count comps);
+  for i = 0 to shape_count comps - 1 do
+    update_mod_field o i (get_shape comps i) (Obj.field n i)
   done
 
 let update_mod shape o n =

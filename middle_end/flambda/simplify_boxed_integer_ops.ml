@@ -41,32 +41,42 @@ module Simplify_boxed_integer_operator (I : sig
   val neg : t -> t
   val swap : t -> t
   val compare : t -> t -> int
+  val can_fold : t -> bool
 end) : Simplify_boxed_integer_ops_intf.S with type t := I.t = struct
   module A = Simple_value_approx
   module C = Inlining_cost
 
   let equal_kind = Lambda.equal_boxed_integer
 
+  let unknown expr = expr, A.value_unknown Other, C.Benefit.zero
+
+  let const_expr expr kind n =
+    if I.can_fold n then S.const_boxed_int_expr expr kind n
+    else unknown expr
+
   let simplify_unop (p : Clambda_primitives.primitive)
         (kind : I.t A.boxed_int) expr (n : I.t) =
-    let eval op = S.const_boxed_int_expr expr kind (op n) in
+    let eval op = const_expr expr kind (op n) in
     let eval_conv kind op = S.const_boxed_int_expr expr kind (op n) in
     let eval_unboxed op = S.const_int_expr expr (op n) in
     match p with
+    | _ when not (I.can_fold n) -> unknown expr
     | Pintofbint kind when equal_kind kind I.kind -> eval_unboxed I.to_int
     | Pcvtbint (kind, Pint32) when equal_kind kind I.kind ->
       eval_conv A.Int32 I.to_int32
     | Pcvtbint (kind, Pint64) when equal_kind kind I.kind ->
       eval_conv A.Int64 I.to_int64
     | Pnegbint kind when equal_kind kind I.kind -> eval I.neg
+    | Pbbswap Pnativeint when Wstate.enabled -> unknown expr
     | Pbbswap kind when equal_kind kind I.kind -> eval I.swap
-    | _ -> expr, A.value_unknown Other, C.Benefit.zero
+    | _ -> unknown expr
 
   let simplify_binop (p : Clambda_primitives.primitive)
         (kind : I.t A.boxed_int) expr (n1 : I.t) (n2 : I.t) =
-    let eval op = S.const_boxed_int_expr expr kind (op n1 n2) in
+    let eval op = const_expr expr kind (op n1 n2) in
     let non_zero n = (I.compare I.zero n) <> 0 in
     match p with
+    | _ when not (I.can_fold n1 && I.can_fold n2) -> unknown expr
     | Paddbint kind when equal_kind kind I.kind -> eval I.add
     | Psubbint kind when equal_kind kind I.kind -> eval I.sub
     | Pmulbint kind when equal_kind kind I.kind -> eval I.mul
@@ -81,18 +91,19 @@ end) : Simplify_boxed_integer_ops_intf.S with type t := I.t = struct
       S.const_integer_comparison_expr expr c n1 n2
     | Pcompare_bints kind when equal_kind kind I.kind ->
       S.const_int_expr expr (I.compare n1 n2)
-    | _ -> expr, A.value_unknown Other, C.Benefit.zero
+    | _ -> unknown expr
 
   let simplify_binop_int (p : Clambda_primitives.primitive)
         (kind : I.t A.boxed_int) expr (n1 : I.t) (n2 : int) ~size_int =
-    let eval op = S.const_boxed_int_expr expr kind (op n1 n2) in
+    let eval op = const_expr expr kind (op n1 n2) in
     let precond = 0 <= n2 && n2 < 8 * size_int in
     match p with
+    | _ when not (I.can_fold n1) -> unknown expr
     | Plslbint kind when equal_kind kind I.kind && precond -> eval I.shift_left
     | Plsrbint kind when equal_kind kind I.kind && precond ->
       eval I.shift_right_logical
     | Pasrbint kind when equal_kind kind I.kind && precond -> eval I.shift_right
-    | _ -> expr, A.value_unknown Other, C.Benefit.zero
+    | _ -> unknown expr
 end
 
 module Simplify_boxed_nativeint = Simplify_boxed_integer_operator (struct
@@ -100,6 +111,9 @@ module Simplify_boxed_nativeint = Simplify_boxed_integer_operator (struct
   let to_int64 = Int64.of_nativeint
   let swap = S.swapnative
   let kind = Lambda.Pnativeint
+  let can_fold n =
+    not Wstate.enabled
+    || Nativeint.equal n (Nativeint.of_int32 (Nativeint.to_int32 n))
 end)
 
 module Simplify_boxed_int32 = Simplify_boxed_integer_operator (struct
@@ -108,6 +122,7 @@ module Simplify_boxed_int32 = Simplify_boxed_integer_operator (struct
   let to_int64 = Int64.of_int32
   let swap = S.swap32
   let kind = Lambda.Pint32
+  let can_fold _ = true
 end)
 
 module Simplify_boxed_int64 = Simplify_boxed_integer_operator (struct
@@ -115,4 +130,5 @@ module Simplify_boxed_int64 = Simplify_boxed_integer_operator (struct
   let to_int64 i = i
   let swap = S.swap64
   let kind = Lambda.Pint64
+  let can_fold _ = true
 end)

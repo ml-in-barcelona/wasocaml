@@ -166,13 +166,13 @@ let primitive (p : Clambda_primitives.primitive) (args, approxs)
        be shared*)
   | _ ->
     match A.descrs approxs with
-    | [Value_int x] ->
+    | [Value_int x] when S.can_fold_int x ->
       begin match p with
       | Pnot -> S.const_bool_expr expr (x = 0)
       | Pnegint -> S.const_int_expr expr (-x)
       | Pbswap16 -> S.const_int_expr expr (S.swap16 x)
       | Pisint -> S.const_bool_expr expr true
-      | Poffsetint y -> S.const_int_expr expr (x + y)
+      | Poffsetint y when S.can_fold_int y -> S.const_int_expr expr (x + y)
       | Pfloatofint when fpc -> S.const_float_expr expr (float_of_int x)
       | Pbintofint Pnativeint ->
         S.const_boxed_int_expr expr Nativeint (Nativeint.of_int x)
@@ -180,7 +180,8 @@ let primitive (p : Clambda_primitives.primitive) (args, approxs)
       | Pbintofint Pint64 -> S.const_boxed_int_expr expr Int64 (Int64.of_int x)
       | _ -> expr, A.value_unknown Other, C.Benefit.zero
       end
-    | [Value_int x; Value_int y] ->
+    | [Value_int x; Value_int y]
+      when S.can_fold_int x && S.can_fold_int y ->
       let shift_precond = 0 <= y && y < 8 * size_int in
       begin match p with
       | Paddint -> S.const_int_expr expr (x + y)

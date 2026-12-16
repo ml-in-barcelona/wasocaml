@@ -424,6 +424,12 @@ let rec close t env (lam : Lambda.lambda) : Flambda.t =
       (name_expr
         (Prim (Praise kind, [arg_var], dbg))
         ~name:Names.raise)
+  | Lprim (Pctconst Word_size, [arg], loc) when Wstate.enabled ->
+      close_target_constant t env "caml_sys_const_word_size" arg loc
+  | Lprim (Pctconst Int_size, [arg], loc) when Wstate.enabled ->
+      close_target_constant t env "caml_sys_const_int_size" arg loc
+  | Lprim (Pctconst Max_wosize, [arg], loc) when Wstate.enabled ->
+      close_target_constant t env "caml_sys_const_max_wosize" arg loc
   | Lprim (Pctconst c, [arg], _loc) ->
       let module Backend = (val t.backend) in
       let const =
@@ -640,6 +646,10 @@ and close_functions t external_env function_declarations : Flambda.named =
       ~direct_call_surrogates:Variable.Map.empty
   in
   Set_of_closures set_of_closures
+
+and close_target_constant t env name arg loc =
+  let descr = Primitive.simple ~name ~arity:1 ~alloc:false in
+  close t env (Lambda.Lprim (Pccall descr, [arg], loc))
 
 and close_list t sb l = List.map (close t sb) l
 

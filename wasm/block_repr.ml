@@ -10,13 +10,11 @@ module type Block = sig
   val get_field : cast:bool -> Expr.t -> field:int -> Expr.t
   val set_field :
     cast:bool -> block:Expr.t -> Expr.t -> field:int -> Expr.no_value_expression
-  val gen_block_decl : Decl.t list
+  val get_computed_field : Expr.t -> field:Expr.t -> Expr.t
+  val set_computed_field :
+    block:Expr.t -> Expr.t -> field:Expr.t -> Expr.no_value_expression
+  val gen_block : Type.descr
   val type_decl : Type.Var.t -> int -> Decl.t list
-  module Float : sig
-    val make : Expr.t list -> Expr.t
-    val get_field : Expr.t -> field:int -> Expr.t
-    val set_field : block:Expr.t -> Expr.t -> field:int -> Expr.no_value_expression
-  end
 end
 
 module Block_struct : Block = struct
@@ -59,9 +57,15 @@ module Block_struct : Block = struct
     in
     NV_binop (Struct_set { typ; field = field + 2 }, (block, value))
 
-  let gen_block_decl =
-    let fields : Type.atom list = [ I8 (* tag *); I16 (* size *) ] in
-    [ Decl.Type (Gen_block, Struct { sub = None; fields }) ]
+  let computed () =
+    Misc.fatal_error "Computed fields need the array representation of blocks"
+
+  let get_computed_field _ ~field:_ = computed ()
+
+  let set_computed_field ~block:_ _ ~field:_ = computed ()
+
+  let gen_block : Type.descr =
+    Struct { sub = None; fields = [ I8 (* tag *); I16 (* size *) ] }
 
   let type_descr size : Type.descr =
     let fields = List.init size (fun _ -> ref_eq) in
@@ -73,42 +77,22 @@ module Block_struct : Block = struct
                                  I16 :: fields }
 
   let type_decl name size : Decl.t list = [ Decl.Type (name, type_descr size) ]
-
-  module Float = struct
-    let make fields : Expr.t =
-      let size = List.length fields in
-      State.add_block_float_size size;
-      Struct_new (BlockFloat { size }, Expr.I32 (Int32.of_int size) :: fields)
-
-    let get_field e ~field : Expr.t =
-      let size = field + 1 in
-      State.add_block_float_size size;
-      let typ : Type.Var.t = BlockFloat { size } in
-      Unop
-        (Struct_get { typ; field = field + 1 }, Expr.(Ref_cast { typ; r = e }))
-
-    let set_field ~block value ~field : Expr.no_value_expression =
-      let size = field + 1 in
-      State.add_block_float_size size;
-      let typ : Type.Var.t = BlockFloat { size } in
-      NV_binop
-        ( Struct_set { typ; field = field + 1 }
-        , (Expr.(Ref_cast { typ; r = block }), value) )
-  end
 end
 
 module Block_array : Block = struct
   let make ~tag fields : Expr.t =
     let size = List.length fields in
     State.add_block_size size;
-    let tag : Expr.t = Unop (I31_new, I32 (Int32.of_int tag)) in
-    Array_new_fixed { typ = Gen_block; fields = tag :: fields }
+    if tag = 0 && size = 0 then Array_new_fixed { typ = Array; fields = [] }
+    else
+      let tag : Expr.t = Unop (I31_new, I32 (Int32.of_int tag)) in
+      Array_new_fixed { typ = Gen_block; fields = tag :: fields }
 
   let make_const ~tag fields : Const.t =
     let size = List.length fields in
     State.add_block_size size;
-    let fields = [ Const.I31 tag ] @ fields in
-    Array { typ = Gen_block; fields }
+    if tag = 0 && size = 0 then Array { typ = Array; fields = [] }
+    else Array { typ = Gen_block; fields = Const.I31 tag :: fields }
 
   let get_tag ~(cast : bool) e : Expr.t =
     let block : Expr.t =
@@ -144,32 +128,24 @@ module Block_array : Block = struct
       ; value
       }
 
-  let gen_block_decl =
-    [ Decl.Type (Gen_block, Array { sub = None; fields = ref_eq }) ]
+  let computed_index field : Expr.t = Binop (Expr.i32_add, (field, I32 1l))
+
+  let get_computed_field e ~field : Expr.t =
+    let typ : Type.Var.t = Gen_block in
+    Binop (Array_get typ, (Ref_cast { typ; r = e }, computed_index field))
+
+  let set_computed_field ~block value ~field : Expr.no_value_expression =
+    let typ : Type.Var.t = Gen_block in
+    Array_set
+      { typ
+      ; array = Ref_cast { typ; r = block }
+      ; field = computed_index field
+      ; value
+      }
+
+  let gen_block : Type.descr = Array { sub = None; fields = ref_eq }
 
   let type_decl _name _size : Decl.t list = []
-
-  module Float = struct
-    let make fields : Expr.t =
-      let size = List.length fields in
-      State.add_block_size size;
-      Array_new_fixed { typ = FloatArray; fields = fields }
-
-    let get_field e ~field : Expr.t =
-      let size = field + 1 in
-      State.add_block_size size;
-      Binop (Array_get FloatArray, (e, I32 (Int32.of_int field)))
-
-    let set_field ~block value ~field : Expr.no_value_expression =
-      let size = field + 1 in
-      State.add_block_size size;
-      Array_set
-        { typ = FloatArray
-        ; array = block
-        ; field = I32 (Int32.of_int field)
-        ; value
-        }
-  end
 end
 
 let block_module =
@@ -178,3 +154,20 @@ let block_module =
   | Struct_block -> (module Block_struct : Block)
 
 module Block = (val block_module)
+
+module Float_block = struct
+  let typ : Type.Var.t = FloatArray
+
+  let make fields : Expr.t = Array_new_fixed { typ; fields }
+
+  let get_field e ~field : Expr.t =
+    Binop (Array_get typ, (Ref_cast { typ; r = e }, I32 (Int32.of_int field)))
+
+  let set_field ~block value ~field : Expr.no_value_expression =
+    Array_set
+      { typ
+      ; array = Ref_cast { typ; r = block }
+      ; field = I32 (Int32.of_int field)
+      ; value
+      }
+end

@@ -25,7 +25,14 @@
 
     [const_boxed_int_expr] takes an additional argument specifying the kind of
     boxed integer to which the given expression evaluates.
+
+    When Wasm is enabled, the same Flambda code is compiled to native code,
+    where [int] has 63 bits, and to Wasm, where it has 31 bits. [can_fold_int]
+    is then false for values that need more than 31 bits. [const_int_expr]
+    returns [expr] unchanged for them; callers must check the operands.
 *)
+
+val can_fold_int : int -> bool
 
 val const_int_expr
    : Flambda.named

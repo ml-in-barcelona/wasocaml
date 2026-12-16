@@ -63,6 +63,18 @@ type t = DummyA | DummyB | DummyC of int
 let _ = [DummyA; DummyB; DummyC 0] (* to avoid warnings *)
 
 type obj = t array
+let get_field (obj : obj) n : t = Obj.obj (Obj.field (Obj.repr obj) n)
+let set_field (obj : obj) n (x : t) =
+  Obj.set_field (Obj.repr obj) n (Obj.repr x)
+
+let array_of_block (b : 'a array) : 'a array =
+  let b = Obj.repr b in
+  Array.init (Obj.size b) (fun i -> Obj.obj (Obj.field b i))
+
+let block_of_array (a : 'a array) : 'a array =
+  let b = Obj.new_block 0 (Array.length a) in
+  Array.iteri (fun i x -> Obj.set_field b i (Obj.repr x)) a;
+  Obj.obj b
 external ret : (obj -> 'a) -> closure = "%identity"
 
 (**** Labels ****)
@@ -177,7 +189,7 @@ let get_method_label table name =
     label
 
 let get_method_labels table names =
-  Array.map (get_method_label table) names
+  block_of_array (Array.map (get_method_label table) (array_of_block names))
 
 let set_method table label element =
   incr method_count;
@@ -191,7 +203,7 @@ let get_method table label =
   with Not_found -> table.methods.(label)
 
 let to_list arr =
-  if arr == magic 0 then [] else Array.to_list arr
+  if arr == magic 0 then [] else Array.to_list (array_of_block arr)
 
 let narrow table vars virt_meths concr_meths =
   let vars = to_list vars
@@ -263,10 +275,10 @@ let new_variable table name =
     index
 
 let to_array arr =
-  if arr = Obj.magic 0 then [||] else arr
+  if arr == Obj.magic 0 then [||] else array_of_block arr
 
 let new_methods_variables table meths vals =
-  let meths = to_array meths in
+  let meths = to_array meths and vals = to_array vals in
   let nmeths = Array.length meths and nvals = Array.length vals in
   let res = Array.make (nmeths + nvals) 0 in
   for i = 0 to nmeths - 1 do
@@ -275,13 +287,13 @@ let new_methods_variables table meths vals =
   for i = 0 to nvals - 1 do
     res.(i+nmeths) <- new_variable table vals.(i)
   done;
-  res
+  block_of_array res
 
 let get_variable table name =
   try Vars.find name table.vars with Not_found -> assert false
 
 let get_variables table names =
-  Array.map (get_variable table) names
+  block_of_array (Array.map (get_variable table) (array_of_block names))
 
 let add_initializer table f =
   table.initializers <- f::table.initializers
@@ -299,6 +311,7 @@ let get_key tags : item =
 
 let create_table public_methods =
   if public_methods == magic 0 then new_table [||] else
+  let public_methods = array_of_block public_methods in
   (* [public_methods] must be in ascending order for bytecode *)
   let tags = Array.map public_method_label public_methods in
   let table = new_table tags in
@@ -320,12 +333,12 @@ let inherits cla vals virt_meths concr_meths (_, super, _, env) top =
   let init =
     if top then super cla env else Obj.repr (super cla) in
   widen cla;
-  Array.concat
+  block_of_array (Array.concat
     [[| repr init |];
      magic (Array.map (get_variable cla) (to_array vals) : int array);
      Array.map
        (fun nm -> repr (get_method cla (get_method_label cla nm) : closure))
-       (to_array concr_meths) ]
+       (to_array concr_meths) ])
 
 let make_class pub_meths class_init =
   let table = create_table pub_meths in
@@ -357,7 +370,7 @@ let create_object table =
   Obj.obj (set_id obj)
 
 let create_object_opt obj_0 table =
-  if (Obj.magic obj_0 : bool) then obj_0 else begin
+  if Obj.is_block (Obj.repr obj_0) then obj_0 else begin
     (* XXX Appel de [obj_block] | Call to [obj_block]  *)
     let obj = Obj.new_block Obj.object_tag table.size in
     (* XXX Appel de [caml_modify] | Call to [caml_modify] *)
@@ -376,14 +389,14 @@ let run_initializers obj table =
     iter_f obj inits
 
 let run_initializers_opt obj_0 obj table =
-  if (Obj.magic obj_0 : bool) then obj else begin
+  if Obj.is_block (Obj.repr obj_0) then obj else begin
     let inits = table.initializers in
     if inits <> [] then iter_f obj inits;
     obj
   end
 
 let create_object_and_run_initializers obj_0 table =
-  if (Obj.magic obj_0 : bool) then obj_0 else begin
+  if Obj.is_block (Obj.repr obj_0) then obj_0 else begin
     let obj = create_object table in
     run_initializers obj table;
     obj
@@ -450,6 +463,7 @@ let rec lookup_keys i keys tables =
   lookup_key tables
 
 let lookup_tables root keys =
+  let keys = array_of_block keys in
   match get_data root with
   | Cons _ as root_data ->
     lookup_keys (Array.length keys - 1) keys root_data
@@ -459,52 +473,52 @@ let lookup_tables root keys =
 (**** builtin methods ****)
 
 let get_const x = ret (fun _obj -> x)
-let get_var n   = ret (fun obj -> Array.unsafe_get obj n)
+let get_var n   = ret (fun obj -> get_field obj n)
 let get_env e n =
   ret (fun obj ->
-    Array.unsafe_get (Obj.magic (Array.unsafe_get obj e) : obj) n)
+    get_field (Obj.magic (get_field obj e) : obj) n)
 let get_meth n  = ret (fun obj -> sendself obj n)
-let set_var n   = ret (fun obj x -> Array.unsafe_set obj n x)
+let set_var n   = ret (fun obj x -> set_field obj n x)
 let app_const f x = ret (fun _obj -> f x)
-let app_var f n   = ret (fun obj -> f (Array.unsafe_get obj n))
+let app_var f n   = ret (fun obj -> f (get_field obj n))
 let app_env f e n =
   ret (fun obj ->
-    f (Array.unsafe_get (Obj.magic (Array.unsafe_get obj e) : obj) n))
+    f (get_field (Obj.magic (get_field obj e) : obj) n))
 let app_meth f n  = ret (fun obj -> f (sendself obj n))
 let app_const_const f x y = ret (fun _obj -> f x y)
-let app_const_var f x n   = ret (fun obj -> f x (Array.unsafe_get obj n))
+let app_const_var f x n   = ret (fun obj -> f x (get_field obj n))
 let app_const_meth f x n = ret (fun obj -> f x (sendself obj n))
-let app_var_const f n x = ret (fun obj -> f (Array.unsafe_get obj n) x)
+let app_var_const f n x = ret (fun obj -> f (get_field obj n) x)
 let app_meth_const f n x = ret (fun obj -> f (sendself obj n) x)
 let app_const_env f x e n =
   ret (fun obj ->
-    f x (Array.unsafe_get (Obj.magic (Array.unsafe_get obj e) : obj) n))
+    f x (get_field (Obj.magic (get_field obj e) : obj) n))
 let app_env_const f e n x =
   ret (fun obj ->
-    f (Array.unsafe_get (Obj.magic (Array.unsafe_get obj e) : obj) n) x)
+    f (get_field (Obj.magic (get_field obj e) : obj) n) x)
 let meth_app_const n x = ret (fun obj -> (sendself obj n : _ -> _) x)
 let meth_app_var n m =
-  ret (fun obj -> (sendself obj n : _ -> _) (Array.unsafe_get obj m))
+  ret (fun obj -> (sendself obj n : _ -> _) (get_field obj m))
 let meth_app_env n e m =
   ret (fun obj -> (sendself obj n : _ -> _)
-      (Array.unsafe_get (Obj.magic (Array.unsafe_get obj e) : obj) m))
+      (get_field (Obj.magic (get_field obj e) : obj) m))
 let meth_app_meth n m =
   ret (fun obj -> (sendself obj n : _ -> _) (sendself obj m))
 let send_const m x c =
-  ret (fun obj -> sendcache x m (Array.unsafe_get obj 0) c)
+  ret (fun obj -> sendcache x m (get_field obj 0) c)
 let send_var m n c =
   ret (fun obj ->
-    sendcache (Obj.magic (Array.unsafe_get obj n) : obj) m
-      (Array.unsafe_get obj 0) c)
+    sendcache (Obj.magic (get_field obj n) : obj) m
+      (get_field obj 0) c)
 let send_env m e n c =
   ret (fun obj ->
     sendcache
-      (Obj.magic (Array.unsafe_get
-                    (Obj.magic (Array.unsafe_get obj e) : obj) n) : obj)
-      m (Array.unsafe_get obj 0) c)
+      (Obj.magic (get_field
+                    (Obj.magic (get_field obj e) : obj) n) : obj)
+      m (get_field obj 0) c)
 let send_meth m n c =
   ret (fun obj ->
-    sendcache (sendself obj n) m (Array.unsafe_get obj 0) c)
+    sendcache (sendself obj n) m (get_field obj 0) c)
 let new_cache table =
   let n = new_method table in
   let n =
@@ -597,6 +611,7 @@ let method_impl table i arr =
   | Closure _ as clo -> magic clo
 
 let set_methods table methods =
+  let methods = array_of_block methods in
   let len = Array.length methods in let i = ref 0 in
   while !i < len do
     let label = methods.(!i) in let clo = method_impl table i methods in

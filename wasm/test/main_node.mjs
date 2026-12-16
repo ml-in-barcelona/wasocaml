@@ -1,56 +1,34 @@
-import { readFile } from 'fs/promises';
+import { readFileSync, writeSync } from 'node:fs';
+import { createHost } from './host.mjs';
 
-let str_buff = "";
+const args = process.argv.length > 2 ? process.argv.slice(2) : ["./a.out.wasm"];
 
-function print_i32(arg) {
-  str_buff = str_buff + arg.toString();
-};
+const pause = new Int32Array(new SharedArrayBuffer(4));
 
-function print_f64(arg) {
-  process.stdout.write(arg);
-};
-
-function print_endline() {
-  process.stdout.write(str_buff);
-  str_buff = "";
+function write(fd, bytes) {
+  let written = 0;
+  while (written < bytes.length) {
+    try {
+      written += writeSync(fd, bytes, written);
+    } catch (error) {
+      if (error.code !== "EAGAIN") throw error;
+      Atomics.wait(pause, 0, 0, 1);
+    }
+  }
 }
 
-function putchar(i_char) {
-  let char = String.fromCharCode(i_char);
-  str_buff = str_buff + char;
-  // flush(); // TODO: remove this
-};
+const host = createHost({
+  args,
+  env: process.env,
+  write,
+  exit: code => process.exit(code),
+});
 
-function flush() {
-  process.stdout.write(str_buff);
-  str_buff = "";
+try {
+  await WebAssembly.instantiate(readFileSync(args[0]), host.imports);
+  host.flush();
+} catch (error) {
+  host.flush();
+  console.error(error);
+  process.exitCode = 1;
 }
-
-const bindings = {
-  "print_i32": print_i32,
-  "print_f64": print_f64,
-  "print_endline": print_endline,
-  "putchar": putchar,
-  "flush": flush,
-  "atan2": Math.atan2,
-  "sin": Math.sin,
-  "asin": Math.asin,
-  "fmod": (x, y) => x % y,
-  "cos": Math.cos,
-}
-
-const src = "./a.out.wasm"
-
-const code = await readFile(src);
-const imports = {
-  "js_runtime" : bindings
-}
-
-async function f() {
-
-  const wasmModule = await WebAssembly.instantiate(code, imports).then(module => {
-  });
-}
-
-f();
-//flush();

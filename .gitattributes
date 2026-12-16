@@ -53,6 +53,11 @@ tools/mantis2gh_stripped.csv typo.missing-header
 
 *.adoc                   typo.long-line=may
 
+/README.md               typo.long-line=may typo.very-long-line=may
+
+# The Wasm backend lacks headers and has long lines
+/wasm/**                 typo.prune
+
 # Github templates and scripts lack headers, have long lines
 /.github/**              typo.missing-header typo.long-line=may typo.very-long-line=may
 

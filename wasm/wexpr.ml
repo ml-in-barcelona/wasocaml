@@ -82,7 +82,7 @@ type unop =
       ; extend : sx
       }
   | Ref_cast_i31
-  | Is_i31
+  | Ref_test of Type.Var.t
   | Array_len of Type.Var.t
   | Reinterpret of
       { from_type : num_type
@@ -95,7 +95,7 @@ type unop =
       ; to_type : nn
       ; sign : sx
       }
-  | Trunc of
+  | Trunc_sat of
       { from_type : nn
       ; to_type : nn
       ; sign : sx
@@ -138,6 +138,11 @@ type t =
       { typ : Type.Var.t
       ; fields : t list
       }
+  | Array_new of
+      { typ : Type.Var.t
+      ; init : t
+      ; len : int
+      }
   | Call_ref of
       { typ : Type.Var.t
       ; args : t list
@@ -161,12 +166,6 @@ type t =
       ; params : (Local.var option * Type.atom) list
       ; handler : t
       ; body : t
-      }
-  | Br_on_cast of
-      { value : t
-      ; typ : Type.Var.t
-      ; if_cast : Block_id.t
-      ; if_else : t
       }
   | Br_if of
       { cond : t
@@ -201,6 +200,14 @@ and no_value_expression =
       ; field : t
       ; value : t
       }
+  | Array_copy of
+      { typ : Type.Var.t
+      ; dst : t
+      ; dst_offset : int
+      ; src : t
+      ; len : int
+      }
+  | Global_set of Global.t * t
   | Loop of
       { cont : Block_id.t
       ; body : no_value_expression
@@ -223,6 +230,7 @@ and no_value_expression =
   | NV
 
 and no_return =
+  | NR_seq of no_value_expression list * no_return
   | NR_let_cont of
       { cont : Block_id.t
       ; params : (Local.var option * Type.atom) list
@@ -380,6 +388,7 @@ let required_locals body =
       List.fold_left (fun acc arg -> loop acc arg) acc args
     | Array_new_fixed { typ = _; fields } ->
       List.fold_left (fun acc arg -> loop acc arg) acc fields
+    | Array_new { typ = _; init; len = _ } -> loop acc init
     | Call_ref { typ = _; args; func } ->
       List.fold_left (fun acc arg -> loop acc arg) (loop acc func) args
     | Call { args; func = _ } ->
@@ -395,9 +404,6 @@ let required_locals body =
       let acc = let_cont_reqs acc ~cont ~params in
       let acc = loop acc handler in
       loop acc body
-    | Br_on_cast { value; if_cast = _; if_else } ->
-      let acc = loop acc value in
-      loop acc if_else
     | Br_if { cond; if_true = _; if_else } ->
       let acc = loop acc cond in
       loop acc if_else
@@ -422,6 +428,9 @@ let required_locals body =
       let acc = loop acc array in
       let acc = loop acc field in
       loop acc value
+    | Array_copy { typ = _; dst; dst_offset = _; src; len = _ } ->
+      loop (loop acc dst) src
+    | Global_set (_, e) -> loop acc e
     | Loop { cont = _; body } -> loop_no_value acc body
     | NV_br_if { cond; if_true = _ } -> loop acc cond
     | NV_if_then_else { cond; if_expr; else_expr } ->
@@ -432,6 +441,8 @@ let required_locals body =
       List.fold_left (fun acc arg -> loop acc arg) acc args
   and loop_no_return acc nr =
     match nr with
+    | NR_seq (effects, last) ->
+      loop_no_return (List.fold_left loop_no_value acc effects) last
     | NR_if_then_else { cond; if_expr; else_expr } ->
       let acc = loop acc cond in
       let acc = loop_no_return acc if_expr in

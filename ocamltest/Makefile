@@ -193,7 +193,7 @@ flags := -g -nostdlib $(include_directories) \
 
 ocamlc = $(BEST_OCAMLC) $(flags)
 
-ocamlopt = $(BEST_OCAMLOPT) $(flags)
+ocamlopt = WASM=0 $(BEST_OCAMLOPT) $(flags)
 
 ocamldep := $(BEST_OCAMLDEP)
 depflags := -slash

@@ -153,13 +153,11 @@ camlinternalMod.cmo : \
     stdlib__Obj.cmi \
     stdlib__Lazy.cmi \
     camlinternalOO.cmi \
-    stdlib__Array.cmi \
     camlinternalMod.cmi
 camlinternalMod.cmx : \
     stdlib__Obj.cmx \
     stdlib__Lazy.cmx \
     camlinternalOO.cmx \
-    stdlib__Array.cmx \
     camlinternalMod.cmi
 camlinternalMod.cmi : \
     stdlib__Obj.cmi

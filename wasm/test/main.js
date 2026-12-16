@@ -1,55 +1,27 @@
-const memory = new WebAssembly.Memory({
-  initial: 1,
-  maximum: 1,
+import { createHost } from './host.mjs';
+
+const src = "./a.out.wasm";
+const decoders = [new TextDecoder(), new TextDecoder()];
+
+class Exit extends Error {}
+
+const host = createHost({
+  args: [src],
+  env: {},
+  write(fd, bytes) {
+    const text = decoders[fd - 1].decode(bytes, { stream: true });
+    document.getElementById("output").append(text);
+  },
+  exit(code) {
+    throw new Exit(`exit code ${code}`);
+  },
 });
 
-let str_buff = "";
-
-function print_i32(arg) {
-  str_buff = str_buff + arg.toString();
-};
-
-function print_f64(arg) {
-  console.log(arg);
-};
-
-function print_endline() {
-  console.log(str_buff);
-  str_buff = "";
+try {
+  await WebAssembly.instantiateStreaming(fetch(src), host.imports);
+} catch (error) {
+  if (!(error instanceof Exit)) throw error;
+  console.log(error.message);
+} finally {
+  host.flush();
 }
-
-function putchar(i_char) {
-  let char = String.fromCharCode(i_char);
-  str_buff = str_buff + char;
-};
-
-function flush() {
-  console.log(str_buff);
-  str_buff = "";
-}
-
-const bindings = {
-  "print_i32": print_i32,
-  "print_f64": print_f64,
-  "print_endline": print_endline,
-  "putchar": putchar,
-  "flush": flush,
-  "atan2": Math.atan2,
-  "sin": Math.sin,
-  "asin": Math.asin,
-  "fmod": (x, y) => x % y,
-  "cos": Math.cos,
-}
-
-const src = "./a.out.wasm"
-const code = fetch(src, {
-    referrerPolicy: "unsafe-url"
-});
-const imports = {
-  "js_runtime" : bindings
-}
-
-const wasmModule = await WebAssembly.instantiateStreaming(code, imports).then(module => {
-    console.log("module loaded!");
-    console.log("done!");
-});

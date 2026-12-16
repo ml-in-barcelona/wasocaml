@@ -18,9 +18,18 @@ module Cst = struct
   let print_lst f ppf l =
     Format.pp_print_list ~pp_sep:(fun ppf () -> Format.fprintf ppf "@ ") f ppf l
 
+  let float_literal f =
+    let bits = Int64.bits_of_float f in
+    let sign = if Int64.compare bits 0L < 0 then "-" else "" in
+    match classify_float f with
+    | FP_nan ->
+      Printf.sprintf "%snan:0x%Lx" sign (Int64.logand bits 0xF_FFFF_FFFF_FFFFL)
+    | FP_infinite -> sign ^ "inf"
+    | FP_normal | FP_subnormal | FP_zero -> Printf.sprintf "%h" f
+
   let rec pp ppf = function
     | Int i -> Format.fprintf ppf "%Li" i
-    | Float f -> Format.fprintf ppf "%h" f
+    | Float f -> Format.pp_print_string ppf (float_literal f)
     | String s -> Format.fprintf ppf "\"%s\"" s
     | Atom s -> Format.pp_print_string ppf s
     | Node { name; args_h; args_v; force_paren } -> begin
@@ -39,7 +48,7 @@ module Cst = struct
 
   let rec emit ~indent buf = function
     | Int i -> Buffer.add_string buf (Int64.to_string i)
-    | Float f -> Buffer.add_string buf (Printf.sprintf "%h" f)
+    | Float f -> Buffer.add_string buf (float_literal f)
     | String s ->
       Buffer.add_char buf '"';
       Buffer.add_string buf s;
@@ -126,17 +135,18 @@ type t = {
 module C = struct
   open Cst
 
-  let ( !$ ) v = atom (Printf.sprintf "$%s" v)
+  let ( !$ ) v = atom ("$" ^ Wident.escape v)
 
   let type_name v = atom (Type.Var.name v)
+
+  let export name = node "export" [ String (Wident.escape name) ]
 
   let global name export_name typ descr =
     match export_name with
     | None -> node "global" ([ !$name; typ ] @ descr)
     | Some export_name ->
-      let export_name = Wident.acceptable_string export_name in
       node "global"
-        ([ !$name; node "export" [ String export_name ]; typ ] @ descr)
+        ([ !$name; export export_name; typ ] @ descr)
 
   let module_name module_ =
     let module_ =
@@ -157,9 +167,10 @@ module C = struct
     else
       module_
 
-  let global_import name typ module_ import_name =
+  let global_import name ~mut typ module_ import_name =
+    let typ = if mut then node "mut" [ typ ] else typ in
     node "global"
-      [ !$name; node "import" [ String (module_name module_); String import_name ]; typ ]
+      [ !$name; node "import" [ String (module_name module_); String (Wident.escape import_name) ]; typ ]
 
   let reft name = node "ref" [ type_name name ]
 
@@ -170,11 +181,7 @@ module C = struct
     node "array.new_fixed"
       ([ type_name typ; Int (Int64.of_int size) ] @ args)
 
-  let int i =
-    (* XXX TODO remove this is wrong,
-       but this allows to avoid problems with max_int for now... *)
-    let i = Int64.of_int32 (Int32.of_int i) in
-    Int i
+  let int i = Int (Int64.of_int i)
 
   let string s = String s
 
@@ -215,6 +222,16 @@ module C = struct
     node (Printf.sprintf "array.get_%s" (sx_name extend)) (type_name typ :: args)
 
   let array_set typ args = node "array.set" (type_name typ :: args)
+
+  let array_new typ ~init ~len =
+    node "array.new" [ type_name typ; init; i32_ len ]
+
+  let array_copy typ ~dst ~dst_offset ~src ~len =
+    node "array.copy"
+      [ type_name typ; type_name typ; dst; i32_ dst_offset; src; i32 0l
+      ; i32_ len ]
+
+  let global_set g arg = node "global.set" [ !$(Global.name g); arg ]
 
   let struct_get_packed extend typ field arg =
     node
@@ -268,8 +285,13 @@ module C = struct
       | None -> []
       | Some type_decl -> [ node "type" [ type_name type_decl ] ]
     in
+    let export =
+      match (name : Func_id.t) with
+      | V _ -> [ export (Func_id.name name) ]
+      | _ -> []
+    in
     let fields =
-      [ !$(Func_id.name name); node "export" [ String (Wident.acceptable_string (Func_id.name name)) ] ]
+      [ !$(Func_id.name name) ] @ export
       @ type_decl @ params @ result @ locals
     in
     nodehv "func" fields body
@@ -316,9 +338,6 @@ module C = struct
   let return args =
     node "return" args
 
-  let br_on_cast id typ arg =
-    node "br_on_cast" [ !$(Block_id.name id); type_name typ; arg ]
-
   let br_if id cond = node "br_if" [ !$(Block_id.name id); cond ]
 
   let br_table cond cases =
@@ -349,7 +368,7 @@ module C = struct
 
   let rec_ l = node "rec" l
 
-  let import module_ name e = node "import" [ String (module_name module_); String (Wident.acceptable_string name); e ]
+  let import module_ name e = node "import" [ String (module_name module_); String (Wident.escape name); e ]
 
   let start f = node "start" [ !$(Func_id.name f) ]
 

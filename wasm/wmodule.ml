@@ -44,6 +44,7 @@ module Const = struct
         }
     | Import of
         { typ : Type.atom
+        ; mut : bool
         ; module_ : string
         ; name : string
         }

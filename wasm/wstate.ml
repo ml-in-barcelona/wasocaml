@@ -13,6 +13,14 @@ let exception_repr = Multi_return
 
 let pp_wat = false
 
+(** [WASM=0] in the environment asks for native code only. Any other value
+    also writes the Wasm text of each unit next to its object file. *)
+let enabled, write_unit_wat =
+  match Sys.getenv_opt "WASM" with
+  | None -> (Config.flambda, false)
+  | Some "0" -> (false, false)
+  | Some _ -> (Config.flambda, Config.flambda)
+
 let unmangle_module_name = true
 let uncapitalize_module_name = false
 
@@ -64,7 +72,12 @@ module C_import = struct
   module M = struct
     type t = Primitive.description
 
-    let compare = compare
+    let key (d : t) =
+      ( (if d.prim_native_name <> "" then d.prim_native_name else d.prim_name)
+      , d.prim_native_repr_args
+      , d.prim_native_repr_res )
+
+    let compare a b = compare (key a) (key b)
   end
 
   include M
@@ -111,8 +124,6 @@ module State = struct
 
   let block_sizes = ref Arity.Set.empty
 
-  let block_float_sizes = ref Arity.Set.empty
-
   let closure_types = ref Closure_type.Set.empty
 
   let c_import_func_types = ref C_import_func_type.Set.empty
@@ -130,8 +141,6 @@ module State = struct
   let add_caml_apply (i : Arity.t) = Arity.Set.(caml_applies += i)
 
   let add_block_size i = Arity.Set.(block_sizes += i)
-
-  let add_block_float_size i = Arity.Set.(block_float_sizes += i)
 
   let add_closure_type ~arity ~fields =
     add_arity arity;
@@ -156,7 +165,6 @@ module State = struct
     arities := Arity.Set.empty;
     caml_applies := Arity.Set.empty;
     block_sizes := Arity.Set.singleton 0;
-    block_float_sizes := Arity.Set.singleton 0;
     closure_types := Closure_type.Set.empty;
     c_import_func_types := C_import_func_type.Set.empty;
     c_imports := C_import.Set.empty;
