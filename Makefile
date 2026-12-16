@@ -48,7 +48,7 @@ endif
 
 OC_OCAMLDEPDIRS = $(VPATH)
 
-wasm/%: private OC_COMMON_COMPFLAGS += -w -70
+wasm/%: OC_COMMON_COMPFLAGS += -w -70
 
 # This list is passed to expunge, which accepts both uncapitalized and
 # capitalized module names.
