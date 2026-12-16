@@ -29,11 +29,13 @@ jobs:
         run: make install
       - name: Compare Wasm programs with native ones
         run: wasm/test/check.sh -o "$RUNNER_TEMP/wasocaml/bin/ocamlopt" -d "$RUNNER_TEMP/check"
+      - name: Compare them again without wasm-opt
+        run: WASM_OPT=0 wasm/test/check.sh -o "$RUNNER_TEMP/wasocaml/bin/ocamlopt" -d "$RUNNER_TEMP/check-unoptimized"
       - name: Keep the logs of a failed run
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: check-logs
           path: |
-            ${{ runner.temp }}/check/**/compile.log
-            ${{ runner.temp }}/check/**/*.err
+            ${{ runner.temp }}/check*/**/compile.log
+            ${{ runner.temp }}/check*/**/*.err

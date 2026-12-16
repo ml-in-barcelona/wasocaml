@@ -3,7 +3,7 @@ Wasocaml
 
 - #1: Fix wrong results in the Wasm backend, complete its runtime, and add
   Wasm regression tests and continuous integration. `WASM=0` builds native
-  code only and `WASM_OPT` runs wasm-opt on the linked program.
+  code only and `WASM_OPT` sets the options of wasm-opt.
   (David Sancho Moreno)
 
 - #1: Backport strict C prototypes from OCaml 4.14.2, so that the runtime

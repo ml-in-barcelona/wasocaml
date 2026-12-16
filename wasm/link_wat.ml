@@ -57,8 +57,7 @@ let run ?stdout tool args =
 
 let keep_loops_separate = [ "--no-inline=" ^ Wident.Func_id.loop_prefix ^ "*" ]
 
-let optimize options output ~text =
-  let text = if text then [ "-S" ] else [] in
+let optimize options output =
   let graph, oc = Filename.open_temp_file "camlwasm" ".json" in
   Misc.try_finally
     ~always:(fun () -> Misc.remove_file graph)
@@ -66,23 +65,51 @@ let optimize options output ~text =
         output_string oc {|[{"name":"host","root":true,"reaches":[]}]|};
         close_out oc;
         run "wasm-metadce" ~stdout:Filename.null
-          (features @ text @ [ "-g"; "-f"; graph; output; "-o"; output ]));
+          (features @ [ "-g"; "-f"; graph; output; "-o"; output ]));
   run "wasm-opt"
-    (features @ keep_loops_separate @ options @ text @ [ output; "-o"; output ])
+    (features @ keep_loops_separate @ options @ [ "-g"; output; "-o"; output ])
 
-let merge files output ~text ~names =
+let merge files output =
   run "wasm-merge"
     ( features
-      @ (if text then [ "--emit-text" ] else [])
-      @ (if names then [ "-g" ] else [])
+      @ [ "-g" ]
       @ List.concat_map (fun { name; filename } -> [ filename; name ]) files
       @ [ "-o"; output ] )
 
 let wasm_opt_options () =
   match Sys.getenv_opt "WASM_OPT" with
-  | None -> []
+  | None -> [ "-O2" ]
+  | Some "0" -> []
   | Some options ->
     List.filter (fun s -> s <> "") (String.split_on_char ' ' options)
+
+let strip_names filename =
+  let wasm = In_channel.with_open_bin filename In_channel.input_all in
+  let rec read_size pos shift size =
+    let byte = Char.code wasm.[pos] in
+    let size = size lor ((byte land 0x7F) lsl shift) in
+    if byte < 0x80 then (size, pos + 1) else read_size (pos + 1) (shift + 7) size
+  in
+  let names = "\004name" in
+  let is_names start =
+    start + String.length names <= String.length wasm
+    && String.equal (String.sub wasm start (String.length names)) names
+  in
+  let header_size = 8 in
+  Out_channel.with_open_bin filename (fun oc ->
+    output_substring oc wasm 0 header_size;
+    let rec copy_sections pos =
+      if pos < String.length wasm then begin
+        let size, start = read_size (pos + 1) 0 0 in
+        let next = start + size in
+        let custom = wasm.[pos] = '\000' in
+        if not (custom && is_names start) then
+          output_substring oc wasm pos (next - pos);
+        copy_sections next
+      end
+    in
+    copy_sections header_size;
+    flush oc )
 
 let check_imports filename =
   let ic = open_in_bin filename in
@@ -109,13 +136,6 @@ let remove_outputs output =
 
 let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
   let tmp_files = ref [] in
-  let link_output files output ~text =
-    match wasm_opt_options () with
-    | [] -> merge files output ~text ~names:false
-    | options ->
-      merge files output ~text ~names:true;
-      optimize options output ~text
-  in
   Misc.try_finally
     ~always:(fun () ->
       if not !Clflags.keep_startup_file then
@@ -128,9 +148,15 @@ let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
             | name, Some wat -> tmp_files := out_file (name, wat) :: !tmp_files)
           modules;
         let files = runtime_files @ List.rev !tmp_files in
-        link_output files (wat_output output) ~text:true;
-        check_imports (wat_output output);
-        link_output files (wasm_output output) ~text:false )
+        let wasm = wasm_output output in
+        let wat = wat_output output in
+        merge files wasm;
+        (match wasm_opt_options () with
+        | [] -> ()
+        | options -> optimize options wasm);
+        run "wasm-dis" (features @ [ wasm; "-o"; wat ]);
+        check_imports wat;
+        strip_names wasm )
 
 let report_error ppf = function
   | Missing_wasm name ->
@@ -143,6 +169,10 @@ let report_error ppf = function
   | Command_failed (tool, 127) ->
     Format.fprintf ppf "Cannot run %s: is Binaryen installed and in the PATH?"
       tool
+  | Command_failed ("wasm-opt", code) ->
+    Format.fprintf ppf
+      "Error during Wasm linking: wasm-opt failed (exit code %d).@ Set \
+       WASM_OPT=0 to link without it." code
   | Command_failed (tool, code) ->
     Format.fprintf ppf "Error during Wasm linking: %s failed (exit code %d)"
       tool code
