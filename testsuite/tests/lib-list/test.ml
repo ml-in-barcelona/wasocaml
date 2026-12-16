@@ -1,11 +1,16 @@
-(* TEST
-*)
+(* TEST *)
 
 let is_even x = (x mod 2 = 0)
 
 let string_of_even_opt x =
   if is_even x then
     Some (string_of_int x)
+  else
+    None
+
+let string_of_add_even_opt i x =
+  if is_even ( i + x) then
+    Some (string_of_int (i + x))
   else
     None
 
@@ -62,6 +67,29 @@ let () =
 
   assert (List.filteri (fun i _ -> i < 2) (List.rev l) = [9; 8]);
 
+  let hello = ['H';'e';'l';'l';'o'] in
+  let world = ['W';'o';'r';'l';'d';'!'] in
+  let hello_world = hello @ [' '] @ world in
+  assert (List.take 5 hello_world = hello);
+  assert (List.take 3 [1; 2; 3; 4; 5] = [1; 2; 3]);
+  assert (List.take 3 [1; 2] = [1; 2]);
+  assert (List.take 3 [] = []);
+  assert (List.take (-1) [1; 2] = []);
+  assert (List.take 0 [1; 2] = []);
+  assert (List.drop 6 hello_world = world);
+  assert (List.drop 3 [1; 2; 3; 4; 5] = [4; 5]);
+  assert (List.drop 3 [1; 2] = []);
+  assert (List.drop 3 [] = []);
+  assert (List.drop (-1) [1; 2] = [1; 2]);
+  assert (List.drop 0 [1; 2] = [1; 2]);
+  assert (List.take_while (fun x -> x < 3) [1; 2; 3; 4; 1; 2; 3; 4]
+          = [1; 2]);
+  assert (List.take_while (fun x -> x < 9) [1; 2; 3] = [1; 2; 3]);
+  assert (List.take_while (fun x -> x < 0) [1; 2; 3] = []);
+  assert (List.drop_while (fun x -> x < 3) [1; 2; 3; 4; 5; 1; 2; 3]
+          = [3; 4; 5; 1; 2; 3]);
+  assert (List.drop_while (fun x -> x < 9) [1; 2; 3] = []);
+  assert (List.drop_while (fun x -> x < 0) [1; 2; 3] = [1; 2; 3]);
   assert (List.partition is_even [1; 2; 3; 4; 5]
           = ([2; 4], [1; 3; 5]));
   assert (List.partition_map string_of_even_or_int [1; 2; 3; 4; 5]
@@ -82,7 +110,14 @@ let () =
   assert (List.compare_length_with [1] 0 > 0);
   assert (List.compare_length_with ['1'] 1 = 0);
   assert (List.compare_length_with ['1'] 2 < 0);
+
+  assert (List.is_empty []);
+  assert (not (List.is_empty [1]));
+
   assert (List.filter_map string_of_even_opt l = ["0";"2";"4";"6";"8"]);
+  assert
+    ( List.filter_mapi string_of_add_even_opt l
+    = ["0";"2";"4";"6";"8";"10";"12";"14";"16";"18"]);
   assert (List.concat_map (fun i -> [i; i+1]) [1; 5] = [1; 2; 5; 6]);
   assert (
     let count = ref 0 in
@@ -92,7 +127,62 @@ let () =
   assert (
     let f a b = a + b, string_of_int b in
     List.fold_left_map f 0 l = (45, sl));
+
+  (* [find_index] *)
+  assert (List.find_index (fun x -> x=1) [] = None);
+  let xs = [1;2;3;4;5] in
+  assert (List.find_index (fun x -> x=1) xs = Some 0);
+  assert (List.find_index (fun x -> x=3) xs = Some 2);
+  assert (List.find_index (fun x -> x=5) xs = Some 4);
+  assert (List.find_index (fun x -> x=6) xs = None);
+
+  (* [find_mapi] *)
+  assert (List.find_mapi
+    (fun i x -> if x+i=3 then Some(i, x) else None) [] = None);
+  let xs = [3;3;3;42;42] in
+  assert (List.find_mapi
+    (fun i x -> if x+i=3 then Some(i, x) else None) xs = Some (0, 3));
+  assert (List.find_mapi
+    (fun i x -> if x+i=4 then Some(i, x) else None) xs = Some (1, 3));
+  assert (List.find_mapi
+    (fun i x -> if x+i=5 then Some(i, x) else None) xs = Some (2, 3));
+  assert (List.find_mapi
+    (fun i x -> if x+i=7 then Some(i, x) else None) xs = None);
+
   ()
+;;
+
+(* Check that List.sort_uniq keeps first occurrences of duplicates. *)
+let () =
+  let keep_first_duplicates l =
+    let tagged = List.combine l (List.init (List.length l) Fun.id) in
+    let sorted =
+      List.sort_uniq (fun c1 c2 -> Int.compare (fst c1) (fst c2)) tagged
+    in
+    let is_first_tag (x, y) =
+      (* Check whether the second component of the argument is the element
+         first associated by [tagged] with the first component of the
+         argument. *)
+      List.assoc x tagged = y
+    in
+    List.for_all is_first_tag sorted
+  in
+  let randlist maxlen =
+    let len = Random.int maxlen in
+    (* Take values in [0, (3 * len) / 2] to have some collisions. *)
+    List.init len (fun _ -> Random.int ( 1 + (3 * len) / 2 ))
+  in
+  for _ = 0 to 20 do
+    let l = randlist 99 in
+    if not (keep_first_duplicates l) then (
+      Format.printf
+        "List.sort_uniq did not keep first duplicates when sorting the list@ \
+         @[<hov>[%a]@]@."
+        Format.(
+          pp_print_list ~pp_sep:(fun out () -> fprintf out ";@ ") pp_print_int)
+        l;
+      assert false)
+  done
 ;;
 
 (* Empty test case *)

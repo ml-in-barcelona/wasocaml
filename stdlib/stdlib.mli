@@ -19,7 +19,7 @@
     compilation. All components of this module can therefore be
     referred by their short name, without prefixing them by [Stdlib].
 
-    It particular, it provides the basic operations over the built-in
+    In particular, it provides the basic operations over the built-in
     types (numbers, booleans, byte sequences, strings, exceptions,
     references, lists, arrays, input-output channels, ...) and the
     {{!modules}standard library modules}.
@@ -32,7 +32,7 @@ external raise : exn -> 'a = "%raise"
 
 external raise_notrace : exn -> 'a = "%raise_notrace"
 (** A faster version [raise] which does not record the backtrace.
-    @since 4.02.0
+    @since 4.02
 *)
 
 val invalid_arg : string -> 'a
@@ -119,16 +119,12 @@ exception Undefined_recursive_module of (string * int * int)
 (** {1 Comparisons} *)
 
 external ( = ) : 'a -> 'a -> bool = "%equal"
-(** [e1 = e2] tests for structural equality of [e1] and [e2].
-   Mutable structures (e.g. references and arrays) are equal
-   if and only if their current contents are structurally equal,
-   even if the two mutable objects are not the same physical object.
-   Equality between functional values raises [Invalid_argument].
-   Equality between cyclic data structures may not terminate.
-   Left-associative operator, see {!Ocaml_operators} for more information. *)
+(** Alias of {!Repr.equal}
+    Left-associative operator, see {!Ocaml_operators} for more information.
+*)
 
 external ( <> ) : 'a -> 'a -> bool = "%notequal"
-(** Negation of {!Stdlib.( = )}.
+(** Negation of {!Repr.equal}.
     Left-associative operator, see {!Ocaml_operators} for more information.
 *)
 
@@ -152,56 +148,29 @@ external ( >= ) : 'a -> 'a -> bool = "%greaterequal"
    the usual orderings over integers, characters, strings, byte sequences
    and floating-point numbers, and extend them to a
    total ordering over all types.
-   The ordering is compatible with [( = )]. As in the case
-   of [( = )], mutable structures are compared by contents.
+   The ordering is compatible with {!Repr.equal}. As in the case
+   of {!Repr.equal}, mutable structures are compared by contents.
    Comparison between functional values raises [Invalid_argument].
    Comparison between cyclic structures may not terminate.
    Left-associative operator, see {!Ocaml_operators} for more information.
 *)
 
 external compare : 'a -> 'a -> int = "%compare"
-(** [compare x y] returns [0] if [x] is equal to [y],
-   a negative integer if [x] is less than [y], and a positive integer
-   if [x] is greater than [y].  The ordering implemented by [compare]
-   is compatible with the comparison predicates [=], [<] and [>]
-   defined above,  with one difference on the treatment of the float value
-   {!Stdlib.nan}.  Namely, the comparison predicates treat [nan]
-   as different from any other float value, including itself;
-   while [compare] treats [nan] as equal to itself and less than any
-   other float value.  This treatment of [nan] ensures that [compare]
-   defines a total ordering relation.
-
-   [compare] applied to functional values may raise [Invalid_argument].
-   [compare] applied to cyclic structures may not terminate.
-
-   The [compare] function can be used as the comparison function
-   required by the {!Set.Make} and {!Map.Make} functors, as well as
-   the {!List.sort} and {!Array.sort} functions. *)
+(** Alias of {!Repr.compare}. *)
 
 val min : 'a -> 'a -> 'a
-(** Return the smaller of the two arguments.
-    The result is unspecified if one of the arguments contains
-    the float value [nan]. *)
+(** Alias of {!Repr.min}. *)
 
 val max : 'a -> 'a -> 'a
-(** Return the greater of the two arguments.
-    The result is unspecified if one of the arguments contains
-    the float value [nan]. *)
+(** Alias of {!Repr.max}. *)
 
 external ( == ) : 'a -> 'a -> bool = "%eq"
-(** [e1 == e2] tests for physical equality of [e1] and [e2].
-   On mutable types such as references, arrays, byte sequences, records with
-   mutable fields and objects with mutable instance variables,
-   [e1 == e2] is true if and only if physical modification of [e1]
-   also affects [e2].
-   On non-mutable types, the behavior of [( == )] is
-   implementation-dependent; however, it is guaranteed that
-   [e1 == e2] implies [compare e1 e2 = 0].
-   Left-associative operator,  see {!Ocaml_operators} for more information.
+(** Alias of {!Repr.phys_equal}.
+    Left-associative operator,  see {!Ocaml_operators} for more information.
 *)
 
 external ( != ) : 'a -> 'a -> bool = "%noteq"
-(** Negation of {!Stdlib.( == )}.
+(** Negation of {!Repr.phys_equal}.
     Left-associative operator,  see {!Ocaml_operators} for more information.
 *)
 
@@ -218,23 +187,11 @@ external ( && ) : bool -> bool -> bool = "%sequand"
    Right-associative operator,  see {!Ocaml_operators} for more information.
 *)
 
-external ( & ) : bool -> bool -> bool = "%sequand"
-  [@@ocaml.deprecated "Use (&&) instead."]
-(** @deprecated {!Stdlib.( && )} should be used instead.
-    Right-associative operator, see {!Ocaml_operators} for more information.
-*)
-
 external ( || ) : bool -> bool -> bool = "%sequor"
 (** The boolean 'or'. Evaluation is sequential, left-to-right:
    in [e1 || e2], [e1] is evaluated first, and if it returns [true],
    [e2] is not evaluated at all.
    Right-associative operator,  see {!Ocaml_operators} for more information.
-*)
-
-external ( or ) : bool -> bool -> bool = "%sequor"
-  [@@ocaml.deprecated "Use (||) instead."]
-(** @deprecated {!Stdlib.( || )} should be used instead.
-    Right-associative operator, see {!Ocaml_operators} for more information.
 *)
 
 (** {1 Debugging} *)
@@ -243,25 +200,25 @@ external __LOC__ : string = "%loc_LOC"
 (** [__LOC__] returns the location at which this expression appears in
     the file currently being parsed by the compiler, with the standard
     error format of OCaml: "File %S, line %d, characters %d-%d".
-    @since 4.02.0
+    @since 4.02
 *)
 
 external __FILE__ : string = "%loc_FILE"
 (** [__FILE__] returns the name of the file currently being
     parsed by the compiler.
-    @since 4.02.0
+    @since 4.02
 *)
 
 external __LINE__ : int = "%loc_LINE"
 (** [__LINE__] returns the line number at which this expression
     appears in the file currently being parsed by the compiler.
-    @since 4.02.0
+    @since 4.02
 *)
 
 external __MODULE__ : string = "%loc_MODULE"
 (** [__MODULE__] returns the module name of the file being
     parsed by the compiler.
-    @since 4.02.0
+    @since 4.02
 *)
 
 external __POS__ : string * int * int * int = "%loc_POS"
@@ -270,28 +227,37 @@ external __POS__ : string * int * int * int = "%loc_POS"
     currently being parsed by the compiler. [file] is the current
     filename, [lnum] the line number, [cnum] the character position in
     the line and [enum] the last character position in the line.
-    @since 4.02.0
+    @since 4.02
  *)
 
 external __FUNCTION__ : string = "%loc_FUNCTION"
-(** [__FUNCTION__] returns the name of the current function or method, including
-    any enclosing modules or classes.
+(** [__FUNCTION__] returns a string of the form ["N0n1n2..."] where [N0] is the
+    name of the current compilation unit and the [ni] are the names of the
+    successive scopes leading to the location of the call. Each of the scopes
+    has one of the following forms:
 
-    @since 4.12.0 *)
+    - [.n] if [n] is the name of a function, module, class or value definition,
+      or
+    - [#n] if [n] is the name of a method, or
+    - [.(fun)] if the scope corresponds to an anonymous function.
+
+    Note that the precise format may change in the future.
+
+    @since 4.12 *)
 
 external __LOC_OF__ : 'a -> string * 'a = "%loc_LOC"
 (** [__LOC_OF__ expr] returns a pair [(loc, expr)] where [loc] is the
     location of [expr] in the file currently being parsed by the
     compiler, with the standard error format of OCaml: "File %S, line
     %d, characters %d-%d".
-    @since 4.02.0
+    @since 4.02
 *)
 
 external __LINE_OF__ : 'a -> int * 'a = "%loc_LINE"
 (** [__LINE_OF__ expr] returns a pair [(line, expr)], where [line] is the
     line number at which the expression [expr] appears in the file
     currently being parsed by the compiler.
-    @since 4.02.0
+    @since 4.02
  *)
 
 external __POS_OF__ : 'a -> (string * int * int * int) * 'a = "%loc_POS"
@@ -301,7 +267,7 @@ external __POS_OF__ : 'a -> (string * int * int * int) * 'a = "%loc_POS"
     parsed by the compiler. [file] is the current filename, [lnum] the
     line number, [cnum] the character position in the line and [enum]
     the last character position in the line.
-    @since 4.02.0
+    @since 4.02
  *)
 
 (** {1 Composition operators} *)
@@ -335,7 +301,7 @@ external ( ~- ) : int -> int = "%negint"
 external ( ~+ ) : int -> int = "%identity"
 (** Unary addition. You can also write [+ e] instead of [~+ e].
     Unary operator, see {!Ocaml_operators} for more information.
-    @since 3.12.0
+    @since 3.12
 *)
 
 external succ : int -> int = "%succint"
@@ -383,8 +349,8 @@ external ( mod ) : int -> int -> int = "%modint"
 *)
 
 val abs : int -> int
-(** Return the absolute value of the argument.  Note that this may be
-  negative if the argument is [min_int]. *)
+(** [abs x] is the absolute value of [x]. On [min_int] this
+   is [min_int] itself and thus remains negative. *)
 
 val max_int : int
 (** The greatest representable integer. *)
@@ -456,7 +422,7 @@ external ( ~-. ) : float -> float = "%negfloat"
 external ( ~+. ) : float -> float = "%identity"
 (** Unary addition. You can also write [+. e] instead of [~+. e].
     Unary operator, see {!Ocaml_operators} for more information.
-    @since 3.12.0
+    @since 3.12
 *)
 
 external ( +. ) : float -> float -> float = "%addfloat"
@@ -503,14 +469,14 @@ external expm1 : float -> float = "caml_expm1_float" "caml_expm1"
   [@@unboxed] [@@noalloc]
 (** [expm1 x] computes [exp x -. 1.0], giving numerically-accurate results
     even if [x] is close to [0.0].
-    @since 3.12.0
+    @since 3.12
 *)
 
 external log1p : float -> float = "caml_log1p_float" "caml_log1p"
   [@@unboxed] [@@noalloc]
 (** [log1p x] computes [log(1.0 +. x)] (natural logarithm),
     giving numerically-accurate results even if [x] is close to [0.0].
-    @since 3.12.0
+    @since 3.12
 *)
 
 external cos : float -> float = "caml_cos_float" "cos" [@@unboxed] [@@noalloc]
@@ -550,19 +516,19 @@ external hypot : float -> float -> float = "caml_hypot_float" "caml_hypot"
   [x] and [y], or, equivalently, the distance of the point [(x,y)]
   to origin.  If one of [x] or [y] is infinite, returns [infinity]
   even if the other is [nan].
-  @since 4.00.0  *)
+  @since 4.00  *)
 
 external cosh : float -> float = "caml_cosh_float" "cosh"
   [@@unboxed] [@@noalloc]
-(** Hyperbolic cosine.  Argument is in radians. *)
+(** Hyperbolic cosine. *)
 
 external sinh : float -> float = "caml_sinh_float" "sinh"
   [@@unboxed] [@@noalloc]
-(** Hyperbolic sine.  Argument is in radians. *)
+(** Hyperbolic sine. *)
 
 external tanh : float -> float = "caml_tanh_float" "tanh"
   [@@unboxed] [@@noalloc]
-(** Hyperbolic tangent.  Argument is in radians. *)
+(** Hyperbolic tangent. *)
 
 external acosh : float -> float = "caml_acosh_float" "caml_acosh"
   [@@unboxed] [@@noalloc]
@@ -570,7 +536,7 @@ external acosh : float -> float = "caml_acosh_float" "caml_acosh"
     [[1.0, inf]].
     Result is in radians and is between [0.0] and [inf].
 
-    @since 4.13.0
+    @since 4.13
 *)
 
 external asinh : float -> float = "caml_asinh_float" "caml_asinh"
@@ -579,7 +545,7 @@ external asinh : float -> float = "caml_asinh_float" "caml_asinh"
     real line.
     Result is in radians.
 
-    @since 4.13.0
+    @since 4.13
 *)
 
 external atanh : float -> float = "caml_atanh_float" "caml_atanh"
@@ -588,7 +554,7 @@ external atanh : float -> float = "caml_atanh_float" "caml_atanh"
     [[-1.0, 1.0]].
     Result is in radians and ranges over the entire real line.
 
-    @since 4.13.0
+    @since 4.13
 *)
 
 external ceil : float -> float = "caml_ceil_float" "ceil"
@@ -614,7 +580,7 @@ external copysign : float -> float -> float
   and whose sign is that of [y].  If [x] is [nan], returns [nan].
   If [y] is [nan], returns either [x] or [-. x], but it is not
   specified which.
-  @since 4.00.0  *)
+  @since 4.00  *)
 
 external mod_float : float -> float -> float = "caml_fmod_float" "fmod"
   [@@unboxed] [@@noalloc]
@@ -627,7 +593,7 @@ external frexp : float -> float * int = "caml_frexp_float"
    and the exponent of [f].  When [f] is zero, the
    significant [x] and the exponent [n] of [f] are equal to
    zero.  When [f] is non-zero, they are defined by
-   [f = x *. 2 ** n] and [0.5 <= x < 1.0]. *)
+   [f = x *. 2 ** n] and [0.5 <= abs x < 1.0]. *)
 
 
 external ldexp : (float [@unboxed]) -> (int [@untagged]) -> (float [@unboxed]) =
@@ -660,11 +626,14 @@ val neg_infinity : float
 
 val nan : float
 (** A special floating-point value denoting the result of an
-   undefined operation such as [0.0 /. 0.0].  Stands for
-   'not a number'.  Any floating-point operation with [nan] as
-   argument returns [nan] as result.  As for floating-point comparisons,
-   [=], [<], [<=], [>] and [>=] return [false] and [<>] returns [true]
-   if one or both of their arguments is [nan]. *)
+    undefined operation such as [0.0 /. 0.0].  Stands for
+    'not a number'.  Any floating-point operation with [nan] as
+    argument returns [nan] as result, unless otherwise specified in
+    IEEE 754 standard.  As for floating-point comparisons,
+    [=], [<], [<=], [>] and [>=] return [false] and [<>] returns [true]
+    if one or both of their arguments is [nan].
+
+    [nan] is a quiet NaN since 5.1;  it was a signaling NaN before. *)
 
 val max_float : float
 (** The largest positive finite value of type [float]. *)
@@ -824,8 +793,9 @@ external snd : 'a * 'b -> 'b = "%field1"
 *)
 
 val ( @ ) : 'a list -> 'a list -> 'a list
-(** List concatenation.  Not tail-recursive (length of the first argument).
+(** [l0 @ l1] appends [l1] to [l0]. Same function as {!List.append}.
   Right-associative operator, see {!Ocaml_operators} for more information.
+  @since 5.1 this function is tail-recursive.
 *)
 
 (** {1 Input/output}
@@ -858,7 +828,7 @@ val print_string : string -> unit
 
 val print_bytes : bytes -> unit
 (** Print a byte sequence on standard output.
-   @since 4.02.0 *)
+   @since 4.02 *)
 
 val print_int : int -> unit
 (** Print an integer, in decimal, on standard output. *)
@@ -889,7 +859,7 @@ val prerr_string : string -> unit
 
 val prerr_bytes : bytes -> unit
 (** Print a byte sequence on standard error.
-   @since 4.02.0 *)
+   @since 4.02 *)
 
 val prerr_int : int -> unit
 (** Print an integer, in decimal, on standard error. *)
@@ -940,7 +910,7 @@ val read_float_opt: unit -> float option
 
    Return [None] if the line read is not a valid representation of a
    floating-point number.
-   @since 4.05.0
+   @since 4.05
 *)
 
 val read_float : unit -> float
@@ -1000,7 +970,7 @@ val output_string : out_channel -> string -> unit
 
 val output_bytes : out_channel -> bytes -> unit
 (** Write the byte sequence on the given output channel.
-   @since 4.02.0 *)
+   @since 4.02 *)
 
 val output : out_channel -> bytes -> int -> int -> unit
 (** [output oc buf pos len] writes [len] characters from byte sequence [buf],
@@ -1011,7 +981,7 @@ val output : out_channel -> bytes -> int -> int -> unit
 val output_substring : out_channel -> string -> int -> int -> unit
 (** Same as [output] but take a string as argument instead of
    a byte sequence.
-   @since 4.02.0 *)
+   @since 4.02 *)
 
 val output_byte : out_channel -> int -> unit
 (** Write one 8-bit integer (as the single character with that code)
@@ -1138,7 +1108,7 @@ val really_input_string : in_channel -> int -> string
    and returns them in a new string.
    @raise End_of_file if the end of file is reached before [len]
    characters have been read.
-   @since 4.02.0 *)
+   @since 4.02 *)
 
 val input_byte : in_channel -> int
 (** Same as {!Stdlib.input_char}, but return the 8-bit integer representing
@@ -1249,7 +1219,7 @@ external decr : int ref -> unit = "%decr"
 
 (** {1 Result type} *)
 
-(** @since 4.03.0 *)
+(** @since 4.03 *)
 type ('a,'b) result = Ok of 'a | Error of 'b
 
 (** {1 Operations on format strings} *)
@@ -1357,13 +1327,15 @@ val ( ^^ ) :
 (** {1 Program termination} *)
 
 val exit : int -> 'a
-(** Terminate the process, returning the given status code
-   to the operating system: usually 0 to indicate no errors,
-   and a small positive integer to indicate failure.
-   All open output channels are flushed with [flush_all].
-   An implicit [exit 0] is performed each time a program
-   terminates normally.  An implicit [exit 2] is performed if the program
-   terminates early because of an uncaught exception. *)
+(** Terminate the process, returning the given status code to the operating
+    system: usually 0 to indicate no errors, and a small positive integer to
+    indicate failure. All open output channels are flushed with [flush_all].
+    The callbacks registered with {!Domain.at_exit} are called followed by
+    those registered with {!Stdlib.at_exit}.
+
+    An implicit [exit 0] is performed each time a program terminates normally.
+    An implicit [exit 2] is performed if the program terminates early because
+    of an uncaught exception. *)
 
 val at_exit : (unit -> unit) -> unit
 (** Register the given function to be called at program termination
@@ -1386,71 +1358,83 @@ val unsafe_really_input : in_channel -> bytes -> int -> int -> unit
 
 val do_at_exit : unit -> unit
 
+val do_domain_local_at_exit : (unit -> unit) ref
+
 (**/**)
 
 (** {1:modules Standard library modules } *)
 
 (*MODULE_ALIASES*)
-module Arg          = Arg
-module Array        = Array
-module ArrayLabels  = ArrayLabels
-module Atomic       = Atomic
-module Bigarray     = Bigarray
-module Bool         = Bool
-module Buffer       = Buffer
-module Bytes        = Bytes
-module BytesLabels  = BytesLabels
-module Callback     = Callback
-module Char         = Char
-module Complex      = Complex
-module Digest       = Digest
-module Either       = Either
-module Ephemeron    = Ephemeron
-module Filename     = Filename
-module Float        = Float
-module Format       = Format
-module Fun          = Fun
-module Gc           = Gc
-module Genlex       = Genlex
-[@@deprecated "Use the camlp-streams library instead."]
-module Hashtbl      = Hashtbl
-module In_channel   = In_channel
-module Int          = Int
-module Int32        = Int32
-module Int64        = Int64
-module Lazy         = Lazy
-module Lexing       = Lexing
-module List         = List
-module ListLabels   = ListLabels
-module Map          = Map
-module Marshal      = Marshal
-module MoreLabels   = MoreLabels
-module Nativeint    = Nativeint
-module Obj          = Obj
-module Oo           = Oo
-module Option       = Option
-module Out_channel  = Out_channel
-module Parsing      = Parsing
-module Pervasives   = Pervasives
-[@@deprecated "Use Stdlib instead.\n\
-\n\
-If you need to stay compatible with OCaml < 4.07, you can use the \n\
-stdlib-shims library: https://github.com/ocaml/stdlib-shims"]
-module Printexc     = Printexc
-module Printf       = Printf
-module Queue        = Queue
-module Random       = Random
-module Result       = Result
-module Scanf        = Scanf
-module Seq          = Seq
-module Set          = Set
-module Stack        = Stack
-module StdLabels    = StdLabels
-module Stream       = Stream
-[@@deprecated "Use the camlp-streams library instead."]
-module String       = String
-module StringLabels = StringLabels
-module Sys          = Sys
-module Uchar        = Uchar
-module Unit         = Unit
-module Weak         = Weak
+module Arg            = Arg
+module Array          = Array
+module ArrayLabels    = ArrayLabels
+module Atomic         = Atomic
+module Bigarray       = Bigarray
+module Bool           = Bool
+module Buffer         = Buffer
+module Bytes          = Bytes
+module BytesLabels    = BytesLabels
+module Callback       = Callback
+module Char           = Char
+module Complex        = Complex
+module Condition      = Condition
+module Digest         = Digest
+module Domain         = Domain
+[@@alert "-unstable"]
+[@@alert unstable
+    "The Domain interface may change in incompatible ways in the future."
+]
+module Dynarray       = Dynarray
+module Pqueue         = Pqueue
+module Effect         = Effect
+[@@alert "-unstable"]
+[@@alert unstable
+    "The Effect interface may change in incompatible ways in the future."
+]
+module Either         = Either
+module Ephemeron      = Ephemeron
+module Filename       = Filename
+module Float          = Float
+module Format         = Format
+module Fun            = Fun
+module Gc             = Gc
+module Hashtbl        = Hashtbl
+module Iarray         = Iarray
+module In_channel     = In_channel
+module Int            = Int
+module Int32          = Int32
+module Int64          = Int64
+module Lazy           = Lazy
+module Lexing         = Lexing
+module List           = List
+module ListLabels     = ListLabels
+module Map            = Map
+module Marshal        = Marshal
+module MoreLabels     = MoreLabels
+module Mutex          = Mutex
+module Nativeint      = Nativeint
+module Obj            = Obj
+module Oo             = Oo
+module Option         = Option
+module Out_channel    = Out_channel
+module Pair           = Pair
+module Parsing        = Parsing
+module Printexc       = Printexc
+module Printf         = Printf
+module Queue          = Queue
+module Random         = Random
+module Result         = Result
+module Repr           = Repr
+module Scanf          = Scanf
+module Semaphore      = Semaphore
+module Seq            = Seq
+module Set            = Set
+module Stack          = Stack
+module StdLabels      = StdLabels
+module String         = String
+module StringLabels   = StringLabels
+module Sys            = Sys
+module Type           = Type
+module Uchar          = Uchar
+module Unit           = Unit
+module Weak           = Weak

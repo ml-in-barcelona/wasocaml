@@ -51,7 +51,7 @@ given on the command line, instead of linking them into an executable file.
 The name of the library must be set with the "-o" option.
 
 If \comp{"-custom", }"-cclib" or "-ccopt" options are passed on the command
-line, these options are stored in the resulting \qcma library. Then,
+line, these options are stored in the resulting {\qcma} library. Then,
 linking with this library automatically adds back the \comp{"-custom", }
 "-cclib" and "-ccopt" options as if they had been provided on the
 command line, unless the "-noautolink" option is given.
@@ -59,6 +59,9 @@ command line, unless the "-noautolink" option is given.
 
 \item["-absname"]
 Force error messages to show absolute paths for file names.
+
+\item["-no-absname"]
+Do not try to show absolute filenames in error messages.
 
 \notop{\item["-annot"]
 Deprecated since OCaml 4.11. Please use "-bin-annot" instead.
@@ -97,7 +100,9 @@ compile modules separately.
 \item["-cc" \var{ccomp}]
 Use \var{ccomp} as the C linker \nat{called to build the final executable }
 \comp{when linking in ``custom runtime'' mode (see the "-custom" option)}
-and as the C compiler for compiling ".c" source files.
+and as the C compiler for compiling ".c" source files. When linking object
+files produced by a C++ compiler (such as "g++" or "clang++"), it is recommended
+to use "-cc c++".
 }%notop
 
 \notop{%
@@ -114,6 +119,16 @@ Pass the given option to the C compiler and linker.
 \nat{For instance, }%
 "-ccopt -L"\var{dir} causes the C linker to search for C libraries in
 directory \var{dir}. \comp{(See the "-custom" option.)}
+}%notop
+
+\notop{%
+\item["-cmi-file" \var{filename}]
+Use the given interface file to type-check the ML source file to compile.
+When this option is not specified, the compiler looks for a \var{.mli} file
+with the same base name than the implementation it is compiling and in the
+same directory. If such a file is found, the compiler looks for a
+corresponding \var{.cmi} file in the included directories and reports an
+error if it fails to find one.
 }%notop
 
 \notop{%
@@ -214,8 +229,16 @@ Arrange for the C shared library "dll"\var{libname}".so"
 by the run-time system "ocamlrun" at program start-up time.
 }%comp
 
+\comp{
+\item["-dllib-suffixed" "-l"\var{libname}]
+As for "-dllib" but the name recorded is mangled with the Runtime ID and host of
+the interpreter before being loaded by the run-time system "ocamlrun" at program
+start-up time. This is used for C stub libraries, for example by DLLs produced
+with "ocamlmklib -suffixed".
+}%comp
+
 \comp{\item["-dllpath" \var{dir}]
-Adds the directory \var{dir} to the run-time search path for shared
+Add the directory \var{dir} to the run-time search path for shared
 C libraries.  At link-time, shared libraries are searched in the
 standard search path (the one corresponding to the "-I" option).
 The "-dllpath" option simply stores \var{dir} in the produced
@@ -230,7 +253,7 @@ that can later be included
 as a sub-module (with the given access path) of a compilation unit
 constructed with "-pack".  For instance,
 {\machine\ocamlx\ -for-pack\ P\ -c\ A.ml}
-will generate {\machine a.\cmo}\nat{ and "a.o" files} that can
+will generate {\machine a\cmo}\nat{ and "a.o" files} that can
 later be used with {\machine \ocamlx\ -pack\ -o\ P\cmo\ a\cmo}.
 Note: you can still pack a module that was compiled without
 "-for-pack" but in this case exceptions will be printed with the wrong
@@ -247,6 +270,11 @@ section~\ref{s:ocamlrun-options}).
 }%notop
 
 \notop{%
+\item["-no-g"]
+Do not record debugging information (default).
+}%notop
+
+\notop{%
 \item["-i"]
 Cause the compiler to print all defined names (with their inferred
 types or their definitions) when compiling an implementation (".ml"
@@ -258,11 +286,16 @@ just redirect the standard output of the compiler to a ".mli" file,
 and edit that file to remove all declarations of unexported names.
 }%notop
 
+\item["-i-variance"]
+Cause the compiler to print the computed variance of type parameters for
+every type declaration.  Without this option, variance is printed only for
+private types or types without a manifest (e.g., abstract types).
+
 \item["-I" \var{directory}]
 Add the given directory to the list of directories searched for
 \nat{compiled interface files (".cmi"), compiled object code files (".cmx"),
 and libraries (".cmxa").}
-\comp{compiled interface files (".cmi"), compiled object code files ".cmo",
+\comp{compiled interface files (".cmi"), compiled object code files (".cmo"),
 libraries (".cma") and C libraries specified with "-cclib -lxxx".}
 \top{source and compiled files.}
 By default, the current directory is searched first, then the standard
@@ -280,12 +313,37 @@ the toplevel is running with the "#directory" directive
 (section~\ref{s:toplevel-directives}).
 }%top
 
+\notop{%
+\item["-H" \var{directory}]
+Behaves identically to "-I", except that (a) programs may not directly refer to
+modules added to the search path this way, and (b) these directories are
+searched after any "-I" directories.  This makes it possible to provide the
+compiler with compiled interface and object code files for the current program's
+transitive dependencies (the dependencies of its dependencies) without allowing
+them to silently become direct dependencies.
+}%notop
+
 \top{%
 \item["-init" \var{file}]
 Load the given file instead of the default initialization file.
-The default file is ".ocamlinit" in the current directory if it
-exists, otherwise "XDG_CONFIG_HOME/ocaml/init.ml" or
-".ocamlinit" in the user's home directory.
+The default initialization file is the first found of:
+\begin{enumerate}
+  \item ".ocamlinit" in the current directory;
+  \item "XDG_CONFIG_HOME/ocaml/init.ml", if "XDG_CONFIG_HOME" is an absolute
+    path;
+  \item otherwise, on Unix, "HOME/ocaml/init.ml" or, on Windows,
+    "ocaml\\init.ml" under "LocalAppData"
+    (e.g. "C:\\Users\\Bactrian\\AppData\\Local\\ocaml\\init.ml");
+  \item "ocaml/init.ml" under any of the absolute paths in "XDG_CONFIG_DIRS".
+    Paths in "XDG_CONFIG_DIRS" are colon-delimited on Unix, and
+    semicolon-delimited on Windows;
+  \item if "XDG_CONFIG_DIRS" contained no absolute paths,
+    "/usr/xdg/ocaml/init.ml" on Unix or, "ocaml\\init.ml" under any of
+    "LocalAppData" (e.g. "C:\\Users\\Bactrian\\AppData\\Local"),
+    "RoamingAppData" (e.g. "C:\\Users\\Bactrian\\AppData\\Roaming"), or
+    "ProgramData" (e.g. "C:\\ProgramData") on Windows;
+  \item "HOME/.ocamlinit", if "HOME" is non-empty;
+\end{enumerate}
 }%top
 
 \notop{%
@@ -318,9 +376,40 @@ Recognize file names ending with \var{string} as interface files
 (instead of the default ".mli").
 }%\notop
 
+\item["-keywords" \var{version+list}]
+Set keywords according to the \var{version+list}
+specification.
+
+This specification starts with an optional version number, defining the base set
+of keywords, followed by a \var{+}-separated list of additional keywords to add
+to this base set.
+
+Without an explicit version number, the base set of keywords is the
+set of keywords in the current version of OCaml.
+Additional keywords that do not match any known keyword in the current
+version of the language trigger an error whenever they are present in the
+source code.
+
 \item["-labels"]
 Labels are not ignored in types, labels may be used in applications,
 and labelled parameters can be given in any order.  This is the default.
+
+\comp{%
+\item["-launch-method" \var{method}]
+Specifies the mechanism used by normal bytecode executables to find the
+interpreter.
+The following methods are supported:
+\begin{description}
+  \item["exe"] A small executable stub launcher contained in the
+    runtime-launch-info file is prepended to the bytecode image.
+  \item["sh"] A "#!" header is used. If the full path to the required
+    interpreter is not suitable for a "#!" line, a small shell script is
+    generated instead, using the "sh" interpreter found in "PATH".
+  \item["/path/interpreter"] As for "sh", but if the interpreter cannot be used
+    in "#!" line then "/path/intepreter" is used instead of searching for "sh"
+    in "PATH".
+\end{description}
+}%comp
 
 \notop{%
 \item["-linkall"]
@@ -352,7 +441,7 @@ See section~\ref{ss:custom-runtime} for more information.
 }%comp
 
 \notop{%
-\item["-match-context-rows"]
+\item["-match-context-rows" \var{number}]
 Set the number of rows of context used for optimization during
 pattern matching compilation. The default value is 32. Lower values
 cause faster compilation, but less optimized code. This advanced
@@ -386,7 +475,7 @@ Do not compile assertion checks.  Note that the special form
 
 \notop{%
 \item["-noautolink"]
-When linking \qcma libraries, ignore \comp{"-custom",} "-cclib" and "-ccopt"
+When linking {\qcma} libraries, ignore \comp{"-custom",} "-cclib" and "-ccopt"
 options potentially contained in the libraries (if these options were
 given when building the libraries).  This can be useful if a library
 contains incorrect specifications of C libraries or C options; in this
@@ -441,19 +530,19 @@ object code files (".cmx"), and libraries (".cmxa"). See also option
 }%nat
 
 \notop{%
-\item["-o" \var{exec-file}]
-Specify the name of the output file produced by the
-\nat{linker}\comp{compiler}. The
-default output name is "a.out" under Unix and "camlprog.exe" under
-Windows. If the "-a" option is given, specify the name of the library
-produced.  If the "-pack" option is given, specify the name of the
-packed object file produced.  If the "-output-obj" or "-output-complete-obj"
-options are given, specify the name of the output file produced.
-\nat{If the "-shared" option is given, specify the name of plugin
-file produced.}
-\comp{If the "-c" option is given, specify the name of the object
-file produced for the {\em next} source file that appears on the
-command line.}
+\item["-o" \var{filename}]
+Specify the name of the final output file, whether it is an executable, a
+compiled object ("-c" option), a library ("-a" option), a packed object ("-pack"
+option), \nat{a dynlinkable plugin ("-shared" option),} or a C source or object
+file ("-output-obj" and "-output-complete-obj" options).
+
+The default output name for an executable depends on the platform, it is "a.out"
+on Unix, "camlprog.exe" on Windows.
+
+This can also be used when compiling but not linking an interface or
+implementation file ("-c" option), in which case it sets both the name of the
+"cmi" or {\qcmo} file, and of the compilation unit to the \var{filename} up to
+the first dot.
 }%notop
 
 \notop{%
@@ -585,7 +674,7 @@ After parsing, pipe the abstract syntax tree through the preprocessor
 \ifouthtml
 chapter~\ref{c:parsinglib}:
 \ahref{compilerlibref/Ast\_mapper.html}{ \texttt{Ast_mapper} }
-\else section~\ref{Ast-underscoremapper}\fi,
+\else section~\ref{Ast_mapper}\fi,
 implements the external interface of a preprocessor.
 
 \item["-principal"]
@@ -605,6 +694,23 @@ only recursive types where the recursion goes through an object type
 are supported. \notop{Note that once you have created an interface using this
 flag, you must use it again for all dependencies.}
 
+\comp{%
+\item["-runtime-search" \var{method}]
+Control whether the header used by normal bytecode executables is permitted to
+search for the interpreter, or requires it to be at a fixed location.
+The following methods are supported:
+\begin{description}
+  \item["disable"] A fixed absolute path to the interpreter is used, and the
+  executable will not launch if the interpreter is not found at this location.
+  \item["fallback"] A fixed absolute path to the interpreter is used, but if the
+  executable cannot find the interpreter at this location then it will search
+  first in the directory containing the executable and then in "PATH".
+  \item["enable"] The executable searches for the interpreter first in the
+  directory containing the executable and then in "PATH". No absolute path to
+  the interpreter is recorded.
+\end{description}
+}%comp
+
 \notop{%
 \item["-runtime-variant" \var{suffix}]
 Add the \var{suffix} string to the name of the runtime library used by
@@ -615,12 +721,22 @@ runtime, which is useful for debugging pointer problems in low-level
 code such as C stubs.
 }%notop
 
-\notop{
-\item["-stop-after" \var{pass}]
-Stop compilation after the given compilation pass. The currently
-supported passes are:
-"parsing", "typing"\nat{, "scheduling", "emit"}.
-}%notop
+\nat{%
+\item["-S"]
+Keep the assembly code produced during the compilation. The assembly
+code for the source file \var{x}".ml" is saved in the file \var{x}".s".
+}%nat
+
+\item["-safe-string"]
+Enforce the separation between types "string" and "bytes",
+thereby making strings read-only. This is the default, and enforced
+since OCaml 5.0.
+
+\item["-safer-matching"]
+Do not use type information to optimize pattern-matching.
+This allows to detect match failures even if a pattern-matching was
+wrongly assumed to be exhaustive. This only impacts GADT and
+polymorphic variant compilation.
 
 \nat{
 \item["-save-ir-after" \var{pass}]
@@ -634,15 +750,20 @@ compiler's intermediate representation of the program
 using "compiler-libs" library (see
 \ifouthtml chapter~\ref{c:parsinglib} and
 \ahref{compilerlibref/Compiler\_libs.html}{ \texttt{Compiler_libs} }
-\else section~\ref{Compiler-underscorelibs}\fi
+\else section~\ref{Compiler_libs}\fi
 ).
 }%nat
 
-\nat{%
-\item["-S"]
-Keep the assembly code produced during the compilation. The assembly
-code for the source file \var{x}".ml" is saved in the file \var{x}".s".
-}%nat
+\notop{%
+\item["-set-runtime-default" \var{name=value}]
+When linking an executable, override the default value for a runtime setting.
+The currently supported settings are:
+\begin{description}
+  \item["standard_library_default"] Specifies the default location used by the
+    executable to locate the Standard Library. By default, this is the absolute
+    path to the Standard Library the compiler itself was configured with.
+\end{description}
+}%notop
 
 \nat{%
 \item["-shared"]
@@ -658,10 +779,6 @@ apply to the way the extra native objects have been compiled (under
 Linux AMD 64, they must contain only position-independent code).
 }%nat
 
-\item["-safe-string"]
-Enforce the separation between types "string" and "bytes",
-thereby making strings read-only. This is the default.
-
 \item["-short-paths"]
 When a type is visible under several module-paths, use the shortest
 one when printing the type's name in inferred interfaces and error and
@@ -674,6 +791,13 @@ their length.
 Read the standard input as a script file rather than starting an
 interactive session.
 }%top
+
+\notop{
+\item["-stop-after" \var{pass}]
+Stop compilation after the given compilation pass. The currently
+supported passes are:
+"parsing", "typing"\nat{, "scheduling", "emit"}.
+}%notop
 
 \item["-strict-sequence"]
 Force the left-hand part of each sequence to have type unit.
@@ -711,7 +835,8 @@ unspecified result instead of raising a "Division_by_zero" exception.
 \item["-unsafe-string"]
 Identify the types "string" and "bytes", thereby making strings writable.
 This is intended for compatibility with old source code and should not
-be used with new software.
+be used with new software. This option raises an error unconditionally
+since OCaml 5.0.
 
 \comp{%
 \item["-use-runtime" \var{runtime-name}]
@@ -800,7 +925,7 @@ the mnemonic for that warning).
 \input{warnings-help.tex}
 \end{options}
 
-The default setting is "-w +a-4-6-7-9-27-29-32..42-44-45-48-50-60".
+The default setting is "-w +a-4-7-9-27-29-30-32..42-44-45-48-50-60-66..70-74".
 It is displayed by {\machine\ocamlx\ -help}.
 Note that warnings 5 and 10 are not always triggered, depending on
 the internals of the type checker.
@@ -821,7 +946,7 @@ arguments to "-warn-error"
 in production code, because this can break your build when future versions
 of OCaml add some new warnings.
 
-The default setting is "-warn-error -a+31" (only warning 31 is fatal).
+The default setting is "-warn-error -a" (no warning is fatal).
 
 \item["-warn-help"]
 Show the description of all available warning numbers.
@@ -833,13 +958,33 @@ Print the location of the standard library, then exit.
 
 \notop{%
 \item["-with-runtime"]
-Include the runtime system in the generated program. This is the default.
+The pair of options \texttt{-with-runtime} and \texttt{-without-runtime} give
+precise control over the way the runtime is linked. \texttt{-with-runtime} is
+the default. In summary, it instructs to include the runtime system, or a
+reference to the default path of the runtime system, in the generated
+program/executable/object file. The detailed behaviour depends on the compiler
+and options used:
+
+For ocamlc, in its default linking mode (no use of \texttt{-custom} or
+\texttt{-output-*}), \texttt{-with-runtime} creates a file which can be
+executed, whereas \texttt{-without-runtime} creates a pure bytecode image which
+must be explicitly passed to a runtime (i.e. \texttt{./foo} vs \texttt{ocamlrun
+./foo}).
+
+For all other uses of ocamlc and ocamlopt, \texttt{-with-runtime} and
+\texttt{-without-runtime} control whether the compiler passes flags for linking
+with the installed runtime (\texttt{-with-runtime}) or whether the user is
+required to pass them (\texttt{-without-runtime}).
+
+For more information about the options \texttt{-custom} and \texttt{-output-*},
+see their documentation and section~\ref{ss:c-embedded-code} of the manual.
 }
 
 \notop{%
 \item["-without-runtime"]
 The compiler does not include the runtime system (nor a reference to it) in the
-generated program; it must be supplied separately.
+generated program, executable or object file; it must be supplied separately.
+See option \texttt{-with-runtime} for details.
 }
 
 \item["-" \var{file}]

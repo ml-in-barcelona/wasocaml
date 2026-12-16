@@ -30,6 +30,34 @@
 
 *)
 
+(** {1:capacity Capacity and reallocation strategy}
+
+    Internally, a buffer uses a {b backing store} (a byte sequence) whose size,
+    called the {b capacity}, is greater or equal to the number of characters
+    stored in the buffer (its {b length}).
+
+    The implementation uses a standard exponential reallocation strategy which
+    guarantees amortized constant-time operation; in particular, the total size
+    of all backing stores allocated over the lifetime of a buffer is at worst
+    proportional to the total number of characters added.
+
+    {!clear} preserves the current backing store (so no memory is freed), while
+    {!reset} frees the current backing store, releasing memory at the price of
+    potentially having to reallocate later on.
+*)
+
+(** {b Unsynchronized accesses} *)
+
+[@@@alert unsynchronized_access
+    "Unsynchronized accesses to buffers are a programming error."
+]
+
+ (**
+    Unsynchronized accesses to a buffer may lead to an invalid buffer state.
+    Thus, concurrent accesses to a buffer must be synchronized (for instance
+    with a {!Mutex.t}).
+*)
+
 type t
 (** The abstract type of buffers. *)
 
@@ -98,7 +126,7 @@ val truncate : t -> int -> unit
 (** [truncate b len] truncates the length of [b] to [len]
   Note: the internal byte sequence is not shortened.
   @raise Invalid_argument if [len < 0] or [len > length b].
-  @since 4.05.0 *)
+  @since 4.05 *)
 
 (** {1 Appending} *)
 
@@ -113,21 +141,21 @@ val add_utf_8_uchar : t -> Uchar.t -> unit
 (** [add_utf_8_uchar b u] appends the {{:https://tools.ietf.org/html/rfc3629}
     UTF-8} encoding of [u] at the end of buffer [b].
 
-    @since 4.06.0 *)
+    @since 4.06 *)
 
 val add_utf_16le_uchar : t -> Uchar.t -> unit
 (** [add_utf_16le_uchar b u] appends the
     {{:https://tools.ietf.org/html/rfc2781}UTF-16LE} encoding of [u]
     at the end of buffer [b].
 
-    @since 4.06.0 *)
+    @since 4.06 *)
 
 val add_utf_16be_uchar : t -> Uchar.t -> unit
 (** [add_utf_16be_uchar b u] appends the
     {{:https://tools.ietf.org/html/rfc2781}UTF-16BE} encoding of [u]
     at the end of buffer [b].
 
-    @since 4.06.0 *)
+    @since 4.06 *)
 
 val add_string : t -> string -> unit
 (** [add_string b s] appends the string [s] at the end of buffer [b]. *)
@@ -155,18 +183,16 @@ val add_subbytes : t -> bytes -> int -> int -> unit
 val add_substitute : t -> (string -> string) -> string -> unit
 (** [add_substitute b f s] appends the string pattern [s] at the end
    of buffer [b] with substitution.
-   The substitution process looks for variables into
-   the pattern and substitutes each variable name by its value, as
+   The substitution process looks for variable references in
+   the pattern and substitutes each variable reference with its value, as
    obtained by applying the mapping [f] to the variable name. Inside the
-   string pattern, a variable name immediately follows a non-escaped
-   [$] character and is one of the following:
+   string pattern, a variable reference is a non-escaped [$] immediately
+   followed by a variable name, which is one of the following:
    - a non empty sequence of alphanumeric or [_] characters,
    - an arbitrary sequence of characters enclosed by a pair of
    matching parentheses or curly brackets.
    An escaped [$] character is a [$] that immediately follows a backslash
-   character; it then stands for a plain [$].
-   @raise Not_found if the closing character of a parenthesized variable
-   cannot be found. *)
+   character; the two characters together stand for a plain [$]. *)
 
 val add_buffer : t -> t -> unit
 (** [add_buffer b1 b2] appends the current contents of buffer [b2]
@@ -303,7 +329,7 @@ val add_int64_be : t -> int64 -> unit
 *)
 
 val add_int64_le : t -> int64 -> unit
-(** [add_int64_ne b i] appends a binary little-endian 64-bit integer
+(** [add_int64_le b i] appends a binary little-endian 64-bit integer
     [i] to [b].
     @since 4.08
 *)

@@ -16,7 +16,7 @@
 # Makefile for the str library
 
 LIBNAME=str
-COBJS=strstubs.$(O)
+C_SOURCES=strstubs.c
 CLIBNAME=camlstr
 CAMLOBJS=str.cmo
 
@@ -28,4 +28,5 @@ str.cmx: str.cmi
 depend:
 	$(OCAMLRUN) $(ROOTDIR)/boot/ocamlc -depend -slash *.mli *.ml > .depend
 
+.PHONY: .depend
 include .depend

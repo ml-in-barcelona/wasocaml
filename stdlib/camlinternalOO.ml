@@ -13,8 +13,6 @@
 (*                                                                        *)
 (**************************************************************************)
 
-open Obj
-
 (**** Object representation ****)
 
 external set_id: 'a -> 'a = "caml_set_oo_id" [@@noalloc]
@@ -52,7 +50,7 @@ let initial_object_size = 2
 type item = DummyA | DummyB | DummyC of int
 let _ = [DummyA; DummyB; DummyC 0] (* to avoid warnings *)
 
-let dummy_item = (magic () : item)
+let dummy_item = (Obj.magic () : item)
 
 (**** Types ****)
 
@@ -89,7 +87,7 @@ let public_method_label s : tag =
   (* make it signed for 64 bits architectures *)
   let tag = if !accu > 0x3FFFFFFF then !accu - (1 lsl 31) else !accu in
   (* Printf.eprintf "%s = %d\n" s tag; flush stderr; *)
-  magic tag
+  Obj.magic tag
 
 (**** Sparse array ****)
 
@@ -127,10 +125,10 @@ let dummy_table =
     initializers = [];
     size = 0 }
 
-let table_count = ref 0
+let table_count = Atomic.make 0
 
 (* dummy_met should be a pointer, so use an atom *)
-let dummy_met : item = obj (Obj.new_block 0 0)
+let dummy_met : item = Obj.obj (Obj.new_block 0 0)
 (* if debugging is needed, this could be a good idea: *)
 (* let dummy_met () = failwith "Undefined method" *)
 
@@ -139,12 +137,12 @@ let rec fit_size n =
   fit_size ((n+1)/2) * 2
 
 let new_table pub_labels =
-  incr table_count;
+  Atomic.incr table_count;
   let len = Array.length pub_labels in
   let methods = Array.make (len*2+2) dummy_met in
-  methods.(0) <- magic len;
-  methods.(1) <- magic (fit_size len * Sys.word_size / 8 - 1);
-  for i = 0 to len - 1 do methods.(i*2+3) <- magic pub_labels.(i) done;
+  methods.(0) <- Obj.magic len;
+  methods.(1) <- Obj.magic (fit_size len * Sys.word_size / 8 - 1);
+  for i = 0 to len - 1 do methods.(i*2+3) <- Obj.magic pub_labels.(i) done;
   { methods = methods;
     methods_by_name = Meths.empty;
     methods_by_label = Labs.empty;
@@ -168,8 +166,8 @@ let put array label element =
 
 (**** Classes ****)
 
-let method_count = ref 0
-let inst_var_count = ref 0
+let method_count = Atomic.make 0
+let inst_var_count = Atomic.make 0
 
 (* type t *)
 type meth = item
@@ -192,7 +190,7 @@ let get_method_labels table names =
   block_of_array (Array.map (get_method_label table) (array_of_block names))
 
 let set_method table label element =
-  incr method_count;
+  Atomic.incr method_count;
   if Labs.find label table.methods_by_label then
     put table label element
   else
@@ -203,7 +201,7 @@ let get_method table label =
   with Not_found -> table.methods.(label)
 
 let to_list arr =
-  if arr == magic 0 then [] else Array.to_list (array_of_block arr)
+  if arr == Obj.magic 0 then [] else Array.to_list (array_of_block arr)
 
 let narrow table vars virt_meths concr_meths =
   let vars = to_list vars
@@ -310,7 +308,7 @@ let get_key tags : item =
 *)
 
 let create_table public_methods =
-  if public_methods == magic 0 then new_table [||] else
+  if public_methods == Obj.magic 0 then new_table [||] else
   let public_methods = array_of_block public_methods in
   (* [public_methods] must be in ascending order for bytecode *)
   let tags = Array.map public_method_label public_methods in
@@ -324,27 +322,27 @@ let create_table public_methods =
   table
 
 let init_class table =
-  inst_var_count := !inst_var_count + table.size - 1;
+  ignore (Atomic.fetch_and_add inst_var_count (table.size - 1));
   table.initializers <- List.rev table.initializers;
-  resize table (3 + magic table.methods.(1) * 16 / Sys.word_size)
+  resize table (3 + Obj.magic table.methods.(1) * 16 / Sys.word_size)
 
-let inherits cla vals virt_meths concr_meths (_, super, _, env) top =
+let inherits cla vals virt_meths concr_meths (_, super, env) top =
   narrow cla vals virt_meths concr_meths;
   let init =
     if top then super cla env else Obj.repr (super cla) in
   widen cla;
   block_of_array (Array.concat
-    [[| repr init |];
-     magic (Array.map (get_variable cla) (to_array vals) : int array);
+    [[| Obj.repr init |];
+     Obj.magic (Array.map (get_variable cla) (to_array vals) : int array);
      Array.map
-       (fun nm -> repr (get_method cla (get_method_label cla nm) : closure))
+       (fun nm -> Obj.repr (get_method cla (get_method_label cla nm) : closure))
        (to_array concr_meths) ])
 
 let make_class pub_meths class_init =
   let table = create_table pub_meths in
   let env_init = class_init table in
   init_class table;
-  (env_init (Obj.repr 0), class_init, env_init, Obj.repr 0)
+  (env_init (Obj.repr 0), class_init, Obj.repr 0)
 
 type init_table = { mutable env_init: t; mutable class_init: table -> t }
 [@@warning "-unused-field"]
@@ -358,7 +356,7 @@ let make_class_store pub_meths class_init init_table =
 
 let dummy_class loc =
   let undef = fun _ -> raise (Undefined_recursive_module loc) in
-  (Obj.magic undef, undef, undef, Obj.repr 0)
+  (Obj.magic undef, undef, Obj.repr 0)
 
 (**** Objects ****)
 
@@ -522,7 +520,7 @@ let send_meth m n c =
 let new_cache table =
   let n = new_method table in
   let n =
-    if n mod 2 = 0 || n > 2 + magic table.methods.(1) * 16 / Sys.word_size
+    if n mod 2 = 0 || n > 2 + Obj.magic table.methods.(1) * 16 / Sys.word_size
     then n else new_method table
   in
   table.methods.(n) <- Obj.magic 0;
@@ -556,7 +554,7 @@ type impl =
   | Closure of closure
 
 let method_impl table i arr =
-  let next () = incr i; magic arr.(!i) in
+  let next () = incr i; Obj.magic arr.(!i) in
   match next() with
     GetConst -> let x : t = next() in get_const x
   | GetVar   -> let n = next() in get_var n
@@ -608,7 +606,7 @@ let method_impl table i arr =
       send_env m e n (new_cache table)
   | SendMeth ->
       let m = next() in let n = next () in send_meth m n (new_cache table)
-  | Closure _ as clo -> magic clo
+  | Closure _ as clo -> Obj.magic clo
 
 let set_methods table methods =
   let methods = array_of_block methods in
@@ -625,5 +623,6 @@ type stats =
   { classes: int; methods: int; inst_vars: int; }
 
 let stats () =
-  { classes = !table_count;
-    methods = !method_count; inst_vars = !inst_var_count; }
+  { classes = Atomic.get table_count;
+    methods = Atomic.get method_count;
+    inst_vars = Atomic.get inst_var_count; }

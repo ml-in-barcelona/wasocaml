@@ -17,11 +17,11 @@
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
-#include "unixsupport.h"
+#include "caml/unixsupport.h"
 #include <time.h>
 #include <errno.h>
 
-static value alloc_tm(struct tm *tm)
+static value alloc_tm(const struct tm *tm)
 {
   value res;
   res = caml_alloc_small(9, 0);
@@ -37,59 +37,66 @@ static value alloc_tm(struct tm *tm)
   return res;
 }
 
-CAMLprim value unix_gmtime(value t)
+CAMLprim value caml_unix_gmtime(value t)
 {
-  time_t clock;
+  time_t clock = (time_t) Double_val(t);
   struct tm * tm;
-  clock = (time_t) Double_val(t);
+#ifdef HAVE_GMTIME_R
+  struct tm result;
+  tm = gmtime_r(&clock, &result);
+#else
   tm = gmtime(&clock);
-  if (tm == NULL) unix_error(EINVAL, "gmtime", Nothing);
+#endif
+  if (tm == NULL) caml_uerror("gmtime", Nothing);
   return alloc_tm(tm);
 }
 
-CAMLprim value unix_localtime(value t)
+CAMLprim value caml_unix_localtime(value t)
 {
-  time_t clock;
+  time_t clock = (time_t) Double_val(t);
   struct tm * tm;
-  clock = (time_t) Double_val(t);
+#ifdef HAVE_LOCALTIME_R
+  struct tm result;
+  tm = localtime_r(&clock, &result);
+#else
   tm = localtime(&clock);
-  if (tm == NULL) unix_error(EINVAL, "localtime", Nothing);
+#endif
+  if (tm == NULL) caml_uerror("localtime", Nothing);
   return alloc_tm(tm);
 }
 
 #ifdef HAS_MKTIME
 
-CAMLprim value unix_mktime(value t)
+CAMLprim value caml_unix_mktime(value t)
 {
+  CAMLparam0();
+  CAMLlocal2(tmval, clkval);
   struct tm tm;
   time_t clock;
   value res;
-  value tmval = Val_unit, clkval = Val_unit;
 
-  Begin_roots2(tmval, clkval);
-    tm.tm_sec = Int_val(Field(t, 0));
-    tm.tm_min = Int_val(Field(t, 1));
-    tm.tm_hour = Int_val(Field(t, 2));
-    tm.tm_mday = Int_val(Field(t, 3));
-    tm.tm_mon = Int_val(Field(t, 4));
-    tm.tm_year = Int_val(Field(t, 5));
-    tm.tm_wday = Int_val(Field(t, 6));
-    tm.tm_yday = Int_val(Field(t, 7));
-    tm.tm_isdst = -1; /* tm.tm_isdst = Bool_val(Field(t, 8)); */
-    clock = mktime(&tm);
-    if (clock == (time_t) -1) unix_error(ERANGE, "mktime", Nothing);
-    tmval = alloc_tm(&tm);
-    clkval = caml_copy_double((double) clock);
-    res = caml_alloc_small(2, 0);
-    Field(res, 0) = clkval;
-    Field(res, 1) = tmval;
-  End_roots ();
-  return res;
+  tm.tm_sec = Int_val(Field(t, 0));
+  tm.tm_min = Int_val(Field(t, 1));
+  tm.tm_hour = Int_val(Field(t, 2));
+  tm.tm_mday = Int_val(Field(t, 3));
+  tm.tm_mon = Int_val(Field(t, 4));
+  tm.tm_year = Int_val(Field(t, 5));
+  tm.tm_isdst = -1;
+  tm.tm_wday = -1;
+  clock = mktime(&tm);
+  if (clock == (time_t) -1 && tm.tm_wday == -1)
+    caml_uerror("mktime", Nothing);
+  tmval = alloc_tm(&tm);
+  clkval = caml_copy_double((double) clock);
+  res = caml_alloc_small(2, 0);
+  Field(res, 0) = clkval;
+  Field(res, 1) = tmval;
+  CAMLreturn(res);
 }
 
 #else
 
-CAMLprim value unix_mktime(value t)
+CAMLprim value caml_unix_mktime(value t)
 { caml_invalid_argument("mktime not implemented"); }
 
 #endif

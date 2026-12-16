@@ -33,6 +33,8 @@ exception Variable_already_registered of string
 
 exception No_such_variable of string
 
+exception Recursive_variable_definition of string
+
 let default_exporter varname value = (varname, value)
 
 let make (name, description) =
@@ -71,3 +73,8 @@ let string_of_binding variable value =
 let get_registered_variables () =
   let f _variable_name variable variable_list = variable::variable_list in
   List.sort compare (Hashtbl.fold f variables [])
+
+let from_name name =
+  match find_variable name with
+  | Some var -> var
+  | None -> make (name, "User variable")

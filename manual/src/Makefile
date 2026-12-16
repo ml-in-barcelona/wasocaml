@@ -1,7 +1,9 @@
 ROOTDIR = ../..
--include $(ROOTDIR)/Makefile.build_config
+include $(ROOTDIR)/Makefile.common
 
 TEXQUOTE = $(ROOTDIR)/runtime/ocamlrun ../tools/texquote2
+
+DIRS = infoman texstuff textman
 
 FILES = allfiles.tex biblio.tex foreword.tex version.tex cmds/warnings-help.etex ifocamldoc.tex
 
@@ -49,11 +51,14 @@ ifocamldoc.tex: $(ROOTDIR)/Makefile.build_config
 	cp $(APIDOC)/ocamldoc/build/latex/ifocamldoc.tex $@
 endif
 
-manual: files latex_files
-	cd texstuff \
-	  && TEXINPUTS=$(TEXINPUTS) pdflatex manual.tex
+$(DIRS):
+	$(MKDIR) $@
 
-index:
+pdf: files latex_files | texstuff
+	cd texstuff \
+	  && TEXINPUTS=$(TEXINPUTS) lualatex manual.tex
+
+index: | texstuff
 	cd texstuff \
 	  && sh ../../tools/fix_index.sh manual.idx \
 	  && makeindex manual.idx \
@@ -70,7 +75,7 @@ html: etex-files html_files
 	    manual.hva -e macros.tex ../manual.tex \
 	  && $(HACHA) -tocter manual.html
 
-info: files latex_files
+info: files latex_files | infoman
 	cd infoman \
 	  && rm -f ocaml.info* \
 	  && $(HEVEA) $(INFO_FLAGS) -o ocaml.info.body \
@@ -83,7 +88,7 @@ info: files latex_files
 	  && rm -f ocaml.info.tmp ocaml.info.body \
 	  && gzip -9 ocaml.info*
 
-text: files latex_files
+text: files latex_files | textman
 	cd textman \
 	  && $(HEVEA) $(TEXT_FLAGS) \
 	    -I .. -I ../cmds -I ../library -I ../refman \
@@ -91,14 +96,14 @@ text: files latex_files
 	    -I ../../styles -I ../texstuff \
 	    ../manual.inf -e macros.tex ../manual.tex
 
-
+.PHONY: all
 all:
 	$(MAKE) html
 	$(MAKE) text
 	$(MAKE) info
-	$(MAKE) manual
+	$(MAKE) pdf
 	$(MAKE) index
-	$(MAKE) manual
+	$(MAKE) pdf
 
 release: all
 	cp htmlman/manual.html $(RELEASE)refman.html
@@ -141,7 +146,7 @@ cmds/warnings-help.etex: $(ROOTDIR)/utils/warnings.ml $(ROOTDIR)/ocamlc
 	 echo "%";\
 	 $(ROOTDIR)/boot/ocamlrun $(ROOTDIR)/ocamlc -warn-help \
 	 | LC_ALL=C sed -e 's/^ *\([0-9][0-9]*\) *\[\([a-z][a-z-]*\)\]\(.*\)/\\item[\1 "\2"] \3/' \
-	                -e 's/^ *\([0-9A-Z][0-9]*\) *\([^]].*\)/\\item[\1] \2/'\
+	                -e 's/^ *\([0-9A-Z][0-9]*\)  *\([^]].*\)/\\item[\1] \2/'\
 	 | sed -e 's/@/\\@/g' \
 	) >$@
 #	sed --inplace is not portable, emulate
@@ -155,18 +160,21 @@ cmds/warnings-help.etex: $(ROOTDIR)/utils/warnings.ml $(ROOTDIR)/ocamlc
 .PHONY: clean
 clean:
 	rm -f $(filter-out version.tex,$(FILES)) *.texquote_error
-	$(MAKE) -C cmds      clean
-	$(MAKE) -C library   clean
-	$(MAKE) -C refman    clean
-	$(MAKE) -C tutorials clean
+	$(MAKE) -C cmds clean
 	$(MAKE) -C html_processing clean
-	-rm -f texstuff/*
+	$(MAKE) -C library clean
+	$(MAKE) -C refman clean
+	$(MAKE) -C tutorials clean
 	cd htmlman; rm -rf libref compilerlibref *.htoc *.html *.haux *.hind *.svg \
-	                   manual.hmanual manual.hmanual.kwd manual.css
-	cd textman; rm -f manual.txt *.haux *.hind *.htoc
-	cd infoman; rm -f ocaml.info ocaml.info-*  *.haux *.hind *.info*.gz
+                       fonts/KaTeX* katex.min.css katex.min.js highlight.pack.js \
+	                   manual.hmanual manual.hmanual.kwd manual.css odoc.css
+	rm -rf $(DIRS)
 
 .PHONY: distclean
 distclean: clean
 	rm -f version.tex
+	$(MAKE) -C cmds distclean
 	$(MAKE) -C html_processing distclean
+	$(MAKE) -C library distclean
+	$(MAKE) -C refman distclean
+	$(MAKE) -C tutorials distclean

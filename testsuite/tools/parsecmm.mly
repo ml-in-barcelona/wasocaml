@@ -172,7 +172,7 @@ phrase:
 ;
 fundecl:
     LPAREN FUNCTION fun_name LPAREN params RPAREN sequence RPAREN
-      { List.iter (fun (id, ty) -> unbind_ident id) $5;
+      { List.iter (fun (id, _ty) -> unbind_ident id) $5;
         {fun_name = $3; fun_args = $5; fun_body = $7;
          fun_codegen_options =
            if Config.flambda then [
@@ -191,7 +191,7 @@ params:
   | /**/                { [] }
 ;
 oneparam:
-    IDENT COLON machtype { (bind_ident $1, $3) }
+    IDENT COLON machtype { (bind_ident $1 Immutable, $3) }
 ;
 machtype:
     UNIT                        { [||] }
@@ -211,11 +211,11 @@ expr:
     INTCONST    { Cconst_int ($1, debuginfo ()) }
   | FLOATCONST  { Cconst_float (float_of_string $1, debuginfo ()) }
   | STRING      { Cconst_symbol ($1, debuginfo ()) }
-  | IDENT       { Cvar(find_ident $1) }
+  | IDENT       { find_ident $1 }
   | LBRACKET RBRACKET { Ctuple [] }
   | LPAREN LET letdef sequence RPAREN { make_letdef $3 $4 }
   | LPAREN LETMUT letmutdef sequence RPAREN { make_letmutdef $3 $4 }
-  | LPAREN ASSIGN IDENT expr RPAREN { Cassign(find_ident $3, $4) }
+  | LPAREN ASSIGN IDENT expr RPAREN { Cassign(find_mut_ident $3, $4) }
   | LPAREN APPLY location expr exprlist machtype RPAREN
                 { Cop(Capply $6, $4 :: List.rev $5, debuginfo ?loc:$3 ()) }
   | LPAREN EXTCALL STRING exprlist machtype RPAREN
@@ -256,19 +256,27 @@ expr:
                 { unbind_ident $5; Ctrywith($3, $5, $6, debuginfo ()) }
   | LPAREN VAL expr expr RPAREN
       { let open Asttypes in
-        Cop(Cload (Word_val, Mutable), [access_array $3 $4 Arch.size_addr],
+        Cop(Cload {memory_chunk=Word_val;
+                   mutability=Mutable;
+                   is_atomic=false}, [access_array $3 $4 Arch.size_addr],
           debuginfo ()) }
   | LPAREN ADDRAREF expr expr RPAREN
       { let open Asttypes in
-        Cop(Cload (Word_val, Mutable), [access_array $3 $4 Arch.size_addr],
+        Cop(Cload {memory_chunk=Word_val;
+                   mutability=Mutable;
+                   is_atomic=false}, [access_array $3 $4 Arch.size_addr],
           Debuginfo.none) }
   | LPAREN INTAREF expr expr RPAREN
       { let open Asttypes in
-        Cop(Cload (Word_int, Mutable), [access_array $3 $4 Arch.size_int],
+        Cop(Cload {memory_chunk=Word_int;
+                   mutability=Mutable;
+                   is_atomic=false}, [access_array $3 $4 Arch.size_int],
           Debuginfo.none) }
   | LPAREN FLOATAREF expr expr RPAREN
       { let open Asttypes in
-        Cop(Cload (Double, Mutable), [access_array $3 $4 Arch.size_float],
+        Cop(Cload {memory_chunk=Double;
+                   mutability=Mutable;
+                   is_atomic=false}, [access_array $3 $4 Arch.size_float],
           Debuginfo.none) }
   | LPAREN ADDRASET expr expr expr RPAREN
       { let open Lambda in
@@ -296,7 +304,7 @@ letdefmult:
   | oneletdef letdefmult        { $1 :: $2 }
 ;
 oneletdef:
-    IDENT expr                  { (bind_ident $1, $2) }
+    IDENT expr                  { (bind_ident $1 Immutable, $2) }
 ;
 letmutdef:
     oneletmutdef                { [$1] }
@@ -307,7 +315,7 @@ letmutdefmult:
   | oneletmutdef letmutdefmult  { $1 :: $2 }
 ;
 oneletmutdef:
-    IDENT machtype expr         { (bind_ident $1, $2, $3) }
+    IDENT machtype expr         { (bind_ident $1 Mutable, $2, $3) }
 ;
 chunk:
     UNSIGNED BYTE               { Byte_unsigned }
@@ -324,7 +332,9 @@ chunk:
   | VAL                         { Word_val }
 ;
 unaryop:
-    LOAD chunk                  { Cload ($2, Asttypes.Mutable) }
+    LOAD chunk                  { Cload {memory_chunk=$2;
+                                         mutability=Asttypes.Mutable;
+                                         is_atomic=false} }
   | FLOATOFINT                  { Cfloatofint }
   | INTOFFLOAT                  { Cintoffloat }
   | RAISE                       { Craise $1 }
@@ -386,7 +396,7 @@ onecase:
   | CASE INTCONST COLON         { [$2] }
 ;
 bind_ident:
-    IDENT                       { bind_ident $1 }
+    IDENT                       { bind_ident $1 Immutable }
 ;
 datadecl:
     LPAREN datalist RPAREN      { List.rev $2 }

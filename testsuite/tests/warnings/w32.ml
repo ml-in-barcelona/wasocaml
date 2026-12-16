@@ -1,13 +1,13 @@
-(* TEST
+(* TEST_BELOW
+(* Blank lines added here to preserve locations. *)
 
-flags = "-w +A"
 
-* setup-ocamlc.byte-build-env
-** ocamlc.byte
-module = "w32.mli"
-*** ocamlc.byte
-module = "w32.ml"
-**** check-ocamlc.byte-output
+
+
+
+
+
+
 
 *)
 
@@ -69,3 +69,33 @@ module H (X : sig val x : int end) = X
 module type S = sig
   module F:  sig val x : int end -> sig end
 end
+
+(* from ocaml/ocaml#13955 no warning 32 should be triggered for [test] *)
+
+[@@@warning "-60"]
+module I : sig
+  module F (_ : sig val test : int end) : sig end
+end = struct
+ module F (X: sig val test : int end) = struct let _ = X.test end
+end
+
+(* same for the recursive version *)
+
+module rec X: sig
+  module F(_:sig val x:int end): sig end
+end = struct
+  module F(X:sig val x:int end) = struct let _ = X.x end
+end
+and Y: sig end = struct end
+
+[@@@warning "+60"]
+
+(* TEST
+ flags = "-w +A";
+ setup-ocamlc.byte-build-env;
+ module = "w32.mli";
+ ocamlc.byte;
+ module = "w32.ml";
+ ocamlc.byte;
+ check-ocamlc.byte-output;
+*)

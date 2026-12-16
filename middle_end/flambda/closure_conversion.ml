@@ -34,9 +34,6 @@ type t = {
 }
 
 let add_default_argument_wrappers lam =
-  let defs_are_all_functions (defs : (_ * Lambda.lambda) list) =
-    List.for_all (function (_, Lambda.Lfunction _) -> true | _ -> false) defs
-  in
   let f (lam : Lambda.lambda) : Lambda.lambda =
     match lam with
     | Llet (( Strict | Alias | StrictOpt), _k, id,
@@ -45,26 +42,24 @@ let add_default_argument_wrappers lam =
         Simplif.split_default_wrapper ~id ~kind ~params
           ~body:fbody ~return:Pgenval ~attr ~loc
       with
-      | [fun_id, def] -> Llet (Alias, Pgenval, fun_id, def, body)
-      | [fun_id, def; inner_fun_id, def_inner] ->
-        Llet (Alias, Pgenval, inner_fun_id, def_inner,
-              Llet (Alias, Pgenval, fun_id, def, body))
+      | [{ id = fun_id; def }] ->
+        Llet (Alias, Pgenval, fun_id, Lfunction def, body)
+      | [{ id = fun_id; def };
+         { id = inner_fun_id; def = def_inner }] ->
+        Llet (Alias, Pgenval, inner_fun_id, Lfunction def_inner,
+              Llet (Alias, Pgenval, fun_id, Lfunction def, body))
       | _ -> assert false
       end
-    | Lletrec (defs, body) as lam ->
-      if defs_are_all_functions defs then
+    | Lletrec (defs, body) ->
         let defs =
           List.flatten
             (List.map
-               (function
-                 | (id, Lambda.Lfunction {kind; params; body; attr; loc}) ->
+               (function Lambda.{ id; def = {kind; params; body; attr; loc} } ->
                    Simplif.split_default_wrapper ~id ~kind ~params ~body
-                     ~return:Pgenval ~attr ~loc
-                 | _ -> assert false)
+                     ~return:Pgenval ~attr ~loc)
                defs)
         in
         Lletrec (defs, body)
-      else lam
     | lam -> lam
   in
   Lambda.map f lam
@@ -91,7 +86,8 @@ let tupled_function_call_stub original_params unboxed_version ~closure_bound_var
   let _, body =
     List.fold_left (fun (pos, body) param ->
         let lam : Flambda.named =
-          Prim (Pfield pos, [tuple_param_var], Debuginfo.none)
+          Prim (Pfield (pos, Pointer, Mutable),
+                [tuple_param_var], Debuginfo.none)
         in
         pos + 1, Flambda.create_let param lam body)
       (0, call) params
@@ -101,7 +97,7 @@ let tupled_function_call_stub original_params unboxed_version ~closure_bound_var
     ~body ~stub:true ~dbg:Debuginfo.none ~inline:Default_inline
     ~specialise:Default_specialise ~is_a_functor:false
     ~closure_origin:(Closure_origin.create (Closure_id.wrap closure_bound_var))
-    ~poll:Default_poll (* don't propogate attribute to wrappers *)
+    ~poll:Default_poll (* don't propagate attribute to wrappers *)
 
 let register_const t (constant:Flambda.constant_defining_value) name
     : Flambda.constant_defining_value_block_field * Internal_variable_names.t =
@@ -113,29 +109,19 @@ let register_const t (constant:Flambda.constant_defining_value) name
 let rec declare_const t (const : Lambda.structured_constant)
     : Flambda.constant_defining_value_block_field * Internal_variable_names.t =
   match const with
-  | Const_base (Const_int c) -> (Const (Int c), Names.const_int)
-  | Const_base (Const_char c) -> (Const (Char c), Names.const_char)
-  | Const_base (Const_string (s, _, _)) ->
-    let const, name =
-      if Config.safe_string then
-        (Flambda.Allocated_const (Immutable_string s),
-         Names.const_immstring)
-      else
-        (Flambda.Allocated_const (String s),
-         Names.const_string)
-    in
-    register_const t const name
-  | Const_base (Const_float c) ->
+  | Const_int c -> (Const (Int c), Names.const_int)
+  | Const_char c -> (Const (Char c), Names.const_char)
+  | Const_float c ->
     register_const t
       (Allocated_const (Float (float_of_string c)))
       Names.const_float
-  | Const_base (Const_int32 c) ->
+  | Const_int32 c ->
     register_const t (Allocated_const (Int32 c))
       Names.const_int32
-  | Const_base (Const_int64 c) ->
+  | Const_int64 c ->
     register_const t (Allocated_const (Int64 c))
       Names.const_int64
-  | Const_base (Const_nativeint c) ->
+  | Const_nativeint c ->
     register_const t (Allocated_const (Nativeint c)) Names.const_nativeint
   | Const_immstring c ->
     register_const t (Allocated_const (Immutable_string c))
@@ -166,7 +152,7 @@ let lambda_const_bool b : Lambda.structured_constant =
     Lambda.const_int 0
 
 let lambda_const_int i : Lambda.structured_constant =
-  Const_base (Const_int i)
+  Lambda.const_int i
 
 let rec close t env (lam : Lambda.lambda) : Flambda.t =
   match lam with
@@ -249,72 +235,44 @@ let rec close t env (lam : Lambda.lambda) : Flambda.t =
             })))
   | Lletrec (defs, body) ->
     let env =
-      List.fold_right (fun (id,  _) env ->
+      List.fold_right (fun { Lambda.id } env ->
           Env.add_var env id (Variable.create_with_same_name_as_ident id))
         defs env
     in
     let function_declarations =
-      (* Identify any bindings in the [let rec] that are functions.  These
-         will be named after the corresponding identifier in the [let rec]. *)
+      (* Name functions *)
       List.map (function
-          | (let_rec_ident,
-             Lambda.Lfunction { kind; params; body; attr; loc }) ->
+          | Lambda.{ id = let_rec_ident;
+              def = { kind; params; body; attr; loc }} ->
             let closure_bound_var =
               Variable.create_with_same_name_as_ident let_rec_ident
             in
-            let function_declaration =
-              Function_decl.create ~let_rec_ident:(Some let_rec_ident)
-                ~closure_bound_var ~kind ~params:(List.map fst params) ~body
-                ~attr ~loc
-            in
-            Some function_declaration
-          | _ -> None)
+            Function_decl.create ~let_rec_ident:(Some let_rec_ident)
+              ~closure_bound_var ~kind ~params:(List.map fst params) ~body
+              ~attr ~loc)
         defs
     in
-    begin match
-      Misc.Stdlib.List.some_if_all_elements_are_some function_declarations
-    with
-    | Some function_declarations ->
-      (* When all the bindings are (syntactically) functions, we can
-         eliminate the [let rec] construction, instead producing a normal
-         [Let] that binds a set of closures containing all of the functions.
-      *)
-      (* CR-someday lwhite: This is a very syntactic criteria. Adding an
-         unused value to a set of recursive bindings changes how
-         functions are represented at runtime. *)
-      let set_of_closures_var = Variable.create (Names.set_of_closures) in
-      let set_of_closures =
-        close_functions t env (Function_decls.create function_declarations)
-      in
-      let body =
-        List.fold_left (fun body decl ->
-            let let_rec_ident = Function_decl.let_rec_ident decl in
-            let closure_bound_var = Function_decl.closure_bound_var decl in
-            let let_bound_var = Env.find_var env let_rec_ident in
-            (* Inside the body of the [let], each function is referred to by
-               a [Project_closure] expression, which projects from the set of
-               closures. *)
-            (Flambda.create_let let_bound_var
-              (Project_closure {
-                set_of_closures = set_of_closures_var;
-                closure_id = Closure_id.wrap closure_bound_var;
-              })
-              body))
-          (close t env body) function_declarations
-      in
-      Flambda.create_let set_of_closures_var set_of_closures body
-    | None ->
-      (* If the condition above is not satisfied, we build a [Let_rec]
-         expression; any functions bound by it will have their own
-         individual closures. *)
-      let defs =
-        List.map (fun (id, def) ->
-            let var = Env.find_var env id in
-            var, close_let_bound_expression t ~let_rec_ident:id var env def)
-          defs
-      in
-      Let_rec (defs, close t env body)
-    end
+    let set_of_closures_var = Variable.create (Names.set_of_closures) in
+    let set_of_closures =
+      close_functions t env (Function_decls.create function_declarations)
+    in
+    let body =
+      List.fold_left (fun body decl ->
+          let let_rec_ident = Function_decl.let_rec_ident decl in
+          let closure_bound_var = Function_decl.closure_bound_var decl in
+          let let_bound_var = Env.find_var env let_rec_ident in
+          (* Inside the body of the [let], each function is referred to by
+             a [Project_closure] expression, which projects from the set of
+             closures. *)
+          (Flambda.create_let let_bound_var
+             (Project_closure {
+                 set_of_closures = set_of_closures_var;
+                 closure_id = Closure_id.wrap closure_bound_var;
+               })
+             body))
+        (close t env body) function_declarations
+    in
+    Flambda.create_let set_of_closures_var set_of_closures body
   | Lsend (kind, meth, obj, args, loc) ->
     let meth_var = Variable.create Names.meth in
     let obj_var = Variable.create Names.obj in
@@ -432,23 +390,30 @@ let rec close t env (lam : Lambda.lambda) : Flambda.t =
       close_target_constant t env "caml_sys_const_max_wosize" arg loc
   | Lprim (Pctconst c, [arg], _loc) ->
       let module Backend = (val t.backend) in
-      let const =
-        begin match c with
-        | Big_endian -> lambda_const_bool Backend.big_endian
-        | Word_size -> lambda_const_int (8*Backend.size_int)
-        | Int_size -> lambda_const_int (8*Backend.size_int - 1)
-        | Max_wosize ->
-            lambda_const_int ((1 lsl ((8*Backend.size_int) - 10)) - 1)
-        | Ostype_unix -> lambda_const_bool (String.equal Sys.os_type "Unix")
-        | Ostype_win32 -> lambda_const_bool (String.equal Sys.os_type "Win32")
-        | Ostype_cygwin -> lambda_const_bool (String.equal Sys.os_type "Cygwin")
-        | Backend_type ->
-            Lambda.const_int 0 (* tag 0 is the same as Native *)
-        end
-      in
-      close t env
-        (Lambda.Llet(Strict, Pgenval, Ident.create_local "dummy",
+      let cst f v =
+        let const = f v in
+        close t env (Lambda.Llet(Strict, Pgenval, Ident.create_local "dummy",
                      arg, Lconst const))
+      in
+      begin match c with
+      | Big_endian -> cst lambda_const_bool Backend.big_endian
+      | Word_size -> cst lambda_const_int (8*Backend.size_int)
+      | Int_size -> cst lambda_const_int (8*Backend.size_int - 1)
+      | Max_wosize ->
+          cst lambda_const_int ((1 lsl ((8*Backend.size_int) - 10)) - 1)
+      | Ostype_unix ->
+          cst lambda_const_bool (String.equal Config.target_os_type "Unix")
+      | Ostype_win32 ->
+          cst lambda_const_bool (String.equal Config.target_os_type "Win32")
+      | Ostype_cygwin ->
+          cst lambda_const_bool (String.equal Config.target_os_type "Cygwin")
+      | Backend_type -> cst Lambda.const_int 0 (* tag 0 is the same as Native *)
+      | Standard_library_default ->
+          Compilenv.need_stdlib_location ();
+          let symbol = t.symbol_for_global' Compilenv.stdlib_symbol_name in
+          t.imported_symbols <- Symbol.Set.add symbol t.imported_symbols;
+          name_expr (Symbol symbol) ~name:Names.pgetglobal
+      end
   | Lprim (Pfield _, [Lprim (Pgetglobal id, [],_)], _)
       when Ident.same id t.current_unit_id ->
     Misc.fatal_errorf "[Pfield (Pgetglobal ...)] for the current compilation \
@@ -515,10 +480,16 @@ let rec close t env (lam : Lambda.lambda) : Flambda.t =
   | Lstaticcatch (body, (i, ids), handler) ->
     let st_exn = Static_exception.create () in
     let env = Env.add_static_exception env i st_exn in
-    let ids = List.map fst ids in
-    let vars = List.map Variable.create_with_same_name_as_ident ids in
+    let vars =
+      List.map (fun (id, kind) ->
+          Variable.create_with_same_name_as_ident id, kind)
+        ids
+    in
+    let env_handler =
+      Env.add_vars env (List.map fst ids) (List.map fst vars)
+    in
     Static_catch (st_exn, vars, close t env body,
-      close t (Env.add_vars env ids vars) handler)
+      close t env_handler handler)
   | Ltrywith (body, id, handler) ->
     let var = Variable.create_with_same_name_as_ident id in
     Try_with (close t env body, var, close t (Env.add_var env id var) handler)
@@ -708,9 +679,10 @@ let lambda_to_flambda ~backend ~module_ident ~size lam
       Flambda.create_let
         sym_v (Symbol block_symbol)
          (Flambda.create_let result_v
-            (Prim (Pfield 0, [sym_v], Debuginfo.none))
+            (Prim (Pfield (0, Pointer, Mutable), [sym_v], Debuginfo.none))
             (Flambda.create_let value_v
-              (Prim (Pfield pos, [result_v], Debuginfo.none))
+              (Prim (Pfield (pos, Pointer, Mutable),
+                     [result_v], Debuginfo.none))
               (Var value_v))))
   in
   let module_initializer : Flambda.program_body =

@@ -52,8 +52,6 @@ module Dep =
                            information here to remove the node itself from its direct children *)
       }
 
-    type graph = node list
-
     let make_node s children =
       let set = List.fold_right
           String.Set.add
@@ -162,6 +160,7 @@ let type_deps t =
   | T.Type_record rl ->
       List.iter (fun r -> ty r.T.rf_type) rl
   | T.Type_open -> ()
+  | T.Type_external _ -> ()
   );
 
   (match t.T.ty_manifest with

@@ -1,5 +1,5 @@
 (* TEST
-   * expect
+ expect;
 *)
 
 (* Check the unboxing *)
@@ -74,13 +74,18 @@ Line 1, characters 0-40:
 Error: This type cannot be unboxed because it has more than one constructor.
 |}];;
 type t7 = I of string | J of bool [@@ocaml.unboxed];;
-
-type t8 = { h : bool; i : int } [@@ocaml.unboxed];;  (* more than one field *)
 [%%expect{|
 Line 1, characters 0-51:
 1 | type t7 = I of string | J of bool [@@ocaml.unboxed];;
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Error: This type cannot be unboxed because it has more than one constructor.
+|}];;
+type t8 = { h : bool; i : int } [@@ocaml.unboxed];;  (* more than one field *)
+[%%expect{|
+Line 1, characters 0-49:
+1 | type t8 = { h : bool; i : int } [@@ocaml.unboxed];;  (* more than one field *)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Error: This type cannot be unboxed because it has more than one field.
 |}];;
 type t9 = K of { j : string; l : int } [@@ocaml.unboxed];;
 [%%expect{|
@@ -101,7 +106,7 @@ let rec x = A x;;
 Line 1, characters 12-15:
 1 | let rec x = A x;;
                 ^^^
-Error: This kind of expression is not allowed as right-hand side of `let rec'
+Error: This kind of expression is not allowed as right-hand side of "let rec"
 |}];;
 
 (* Representation mismatch between module and signature must be rejected *)

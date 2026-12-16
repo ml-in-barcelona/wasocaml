@@ -27,6 +27,10 @@ let return x () = Cons (x, empty)
 
 let cons x next () = Cons (x, next)
 
+let singleton x () = Cons (x, empty)
+
+let delay delayed_seq () = delayed_seq () ()
+
 let rec append seq1 seq2 () =
   match seq1() with
   | Nil -> seq2()
@@ -49,6 +53,17 @@ let rec filter f seq () = match seq() with
       if f x
       then Cons (x, filter f next)
       else filter f next ()
+
+let rec filteri_aux f i seq () = match seq() with
+  | Nil -> Nil
+  | Cons (x, next) ->
+      let i' = i + 1 in
+      if f i x
+      then Cons (x, filteri_aux f i' next)
+      else filteri_aux f i' next ()
+
+let[@inline] filteri f seq () =
+  filteri_aux f 0 seq ()
 
 let rec concat seq () = match seq () with
   | Nil -> Nil
@@ -150,6 +165,14 @@ let rec find p xs =
   | Cons (x, xs) ->
       if p x then Some x else find p xs
 
+let find_index p xs =
+  let rec aux i xs = match xs() with
+    | Nil ->
+        None
+    | Cons (x, xs) ->
+        if p x then Some i else aux (i+1) xs in
+  aux 0 xs
+
 let rec find_map f xs =
   match xs() with
   | Nil ->
@@ -160,6 +183,18 @@ let rec find_map f xs =
           find_map f xs
       | Some _ as result ->
           result
+
+let find_mapi f xs =
+  let rec aux i xs = match xs() with
+    | Nil ->
+        None
+    | Cons (x, xs) ->
+        match f i x with
+        | None ->
+            aux (i+1) xs
+        | Some _ as result ->
+            result in
+  aux 0 xs
 
 (* [iter2], [fold_left2], [for_all2], [exists2], [map2], [zip] work also in
    the case where the two sequences have different lengths. They stop as soon
@@ -425,12 +460,12 @@ module Suspension = struct
      raised. *)
 
   let once (f : 'a suspension) : 'a suspension =
-    let action = CamlinternalAtomic.make f in
+    let action = Atomic.make f in
     fun () ->
       (* Get the function currently stored in [action], and write the
          function [failure] in its place, so the next access will result
          in a call to [failure()]. *)
-      let f = CamlinternalAtomic.exchange action failure in
+      let f = Atomic.exchange action failure in
       f()
 
 end (* Suspension *)

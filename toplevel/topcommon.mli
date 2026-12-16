@@ -29,7 +29,13 @@ open Format
 
 (* Set the load paths, before running anything *)
 
-val set_paths : unit -> unit
+val set_paths :
+  ?auto_include:Load_path.auto_include_callback -> ?dir:string -> unit -> unit
+
+(* Add directories listed in OCAMLTOP_INCLUDE_PATH to the end of the search
+   path *)
+
+val update_search_path_from_env : unit -> unit
 
 (* Management and helpers for the execution *)
 
@@ -37,10 +43,18 @@ val toplevel_env : Env.t ref
         (* Typing environment for the toplevel *)
 val initialize_toplevel_env : unit -> unit
         (* Initialize the typing environment for the toplevel *)
+
 val preprocess_phrase :
-      formatter -> Parsetree.toplevel_phrase ->  Parsetree.toplevel_phrase
-        (* Preprocess the given toplevel phrase using regular and ppx
-           preprocessors. Return the updated phrase. *)
+  formatter -> Parsetree.toplevel_phrase -> Parsetree.toplevel_phrase
+(* Preprocess the given toplevel phrase using regular and ppx
+   preprocessors. Return the updated phrase. *)
+
+val typecheck_phrase :
+  formatter -> Env.t -> Parsetree.structure ->
+  Typedtree.structure * Types.signature * Env.t
+(* Type-check the current toplevel phrase (not a directive)
+   in the current typing environment, return an updated typing environment. *)
+
 val record_backtrace : unit -> unit
 
 
@@ -53,20 +67,16 @@ val find_eval_phrase :
 val max_printer_depth: int ref
 val max_printer_steps: int ref
 
+type 'a printer := 'a Oprint.printer
+
 val print_out_value :
   (formatter -> Outcometree.out_value -> unit) ref
-val print_out_type :
-  (formatter -> Outcometree.out_type -> unit) ref
-val print_out_class_type :
-  (formatter -> Outcometree.out_class_type -> unit) ref
-val print_out_module_type :
-  (formatter -> Outcometree.out_module_type -> unit) ref
-val print_out_type_extension :
-  (formatter -> Outcometree.out_type_extension -> unit) ref
-val print_out_sig_item :
-  (formatter -> Outcometree.out_sig_item -> unit) ref
-val print_out_signature :
-  (formatter -> Outcometree.out_sig_item list -> unit) ref
+val print_out_type : Outcometree.out_type printer
+val print_out_class_type :  Outcometree.out_class_type printer
+val print_out_module_type : Outcometree.out_module_type printer
+val print_out_type_extension : Outcometree.out_type_extension printer
+val print_out_sig_item :  Outcometree.out_sig_item printer
+val print_out_signature :  Outcometree.out_sig_item list printer
 val print_out_phrase :
   (formatter -> Outcometree.out_phrase -> unit) ref
 
@@ -104,21 +114,6 @@ module MakeEvalPrinter (_ : EVAL_BASE) : sig
 
   val outval_of_value:
     Env.t -> Printer.t -> Types.type_expr -> Outcometree.out_value
-
-  type ('a, 'b) gen_printer =
-    | Zero of 'b
-    | Succ of ('a -> ('a, 'b) gen_printer)
-
-  val install_printer :
-    Path.t -> Types.type_expr -> (formatter -> Printer.t -> unit) -> unit
-  val install_generic_printer :
-    Path.t -> Path.t ->
-    (int -> (int -> Printer.t -> Outcometree.out_value,
-            Printer.t-> Outcometree.out_value) gen_printer) -> unit
-  val install_generic_printer' :
-    Path.t -> Path.t -> (formatter -> Printer.t -> unit,
-                         formatter -> Printer.t -> unit) gen_printer -> unit
-  val remove_printer : Path.t -> unit
 
 end
 
@@ -209,6 +204,11 @@ val override_sys_argv : string array -> unit
    "script.ml args..." instead of the full command line:
    "ocamlrun unix.cma ... script.ml args...". *)
 
+(** [is_command_like_name s] is [true] if [s] is an implicit basename with no
+    file extension and which doesn't begin with a hyphen. Basically, if it looks
+    like a sub-command name (e.g. ocaml help). *)
+val is_command_like_name : string -> bool
+
 (**/**)
 
 (* internal functions used by [Topeval] *)
@@ -219,5 +219,7 @@ val backtrace: string option ref
 
 val parse_mod_use_file:
   string -> Lexing.lexbuf -> Parsetree.toplevel_phrase list
+
+val comment_prompt_override : bool ref
 
 val refill_lexbuf: bytes -> int -> int

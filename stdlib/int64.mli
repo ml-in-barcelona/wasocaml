@@ -65,7 +65,7 @@ val unsigned_div : int64 -> int64 -> int64
 (** Same as {!div}, except that arguments and result are interpreted as {e
     unsigned} 64-bit integers.
 
-    @since 4.08.0 *)
+    @since 4.08 *)
 
 external rem : int64 -> int64 -> int64 = "%int64_mod"
 (** Integer remainder.  If [y] is not zero, the result
@@ -77,7 +77,46 @@ val unsigned_rem : int64 -> int64 -> int64
 (** Same as {!rem}, except that arguments and result are interpreted as {e
     unsigned} 64-bit integers.
 
-    @since 4.08.0 *)
+    @since 4.08 *)
+
+val fdiv : int64 -> int64 -> int64
+(** Floor division.
+    [fdiv x y] is the real quotient [x / y] rounded down to an integer.
+    We have [fdiv x y <= div x y <= cdiv x y] and [cdiv x y - fdiv x y <= 1].
+
+    @raise Division_by_zero if the second argument is 0.
+    @since 5.5
+*)
+
+val cdiv : int64 -> int64 -> int64
+(** Ceil division.
+    [cdiv x y] is the real quotient [x / y] rounded up to an integer.
+    We have [fdiv x y <= div x y <= cdiv x y] and [cdiv x y - fdiv x y <= 1].
+
+    @raise Division_by_zero if the second argument is 0.
+    @since 5.5
+*)
+
+val ediv : int64 -> int64 -> int64
+(** Euclidean division.
+    [ediv x y] is the real quotient [x / y] rounded down to an integer
+    if [y > 0] and rounded up to an integer if [y < 0].
+    The remainder [erem x y = x - ediv x y * y] is always non-negative.
+    Moreover, [ediv x (-y)] = [- ediv x y].
+
+    @raise Division_by_zero if the second argument is 0.
+    @since 5.5
+*)
+
+val erem : int64 -> int64 -> int64
+(** Euclidean remainder.  If [y] is not zero, we have
+    [x = ediv x y * y + erem x y] and [0 <= erem x y <= abs y - 1].
+    The result of [erem x y] is always non-negative,
+    unlike the result of [rem x y], which has the sign of [x].
+
+    @raise Division_by_zero if the second argument is 0.
+    @since 5.5
+*)
 
 val succ : int64 -> int64
 (** Successor.  [Int64.succ x] is [Int64.add x Int64.one]. *)
@@ -86,7 +125,8 @@ val pred : int64 -> int64
 (** Predecessor.  [Int64.pred x] is [Int64.sub x Int64.one]. *)
 
 val abs : int64 -> int64
-(** Return the absolute value of its argument. *)
+(** [abs x] is the absolute value of [x]. On [min_int] this
+   is [min_int] itself and thus remains negative. *)
 
 val max_int : int64
 (** The greatest representable 64-bit integer, 2{^63} - 1. *)
@@ -139,7 +179,7 @@ val unsigned_to_int : int64 -> int option
     Returns [None] if the unsigned value of the argument cannot fit into an
     [int].
 
-    @since 4.08.0 *)
+    @since 4.08 *)
 
 external of_float : float -> int64
   = "caml_int64_of_float" "caml_int64_of_float_unboxed"
@@ -229,27 +269,85 @@ val unsigned_compare: t -> t -> int
 (** Same as {!compare}, except that arguments are interpreted as {e unsigned}
     64-bit integers.
 
-    @since 4.08.0 *)
+    @since 4.08 *)
 
 val equal: t -> t -> bool
 (** The equal function for int64s.
-    @since 4.03.0 *)
+    @since 4.03 *)
 
 val min: t -> t -> t
 (** Return the smaller of the two arguments.
-    @since 4.13.0
+    @since 4.13
 *)
 
 val max: t -> t -> t
 (** Return the greater of the two arguments.
-    @since 4.13.0
+    @since 4.13
  *)
 
-(**/**)
+val popcount: t -> int
+(** Population count, also known as Hamming weight.
+    [popcount n] is the number of 1 bits in the binary representation of [n].
+    Negative [n] are represented in two's complement.
 
-(** {1 Deprecated functions} *)
+    @since 5.5 *)
 
-external format : string -> int64 -> string = "caml_int64_format"
-[@@ocaml.deprecated "Use Printf.sprintf with a [%L...] format instead."]
-(** Do not use this deprecated function.  Instead,
-   used {!Printf.sprintf} with a [%L...] format. *)
+val unsigned_bitsize: t -> int
+(** [unsigned_bitsize n] is the minimal number of bits needed to represent
+    [n] as an unsigned binary number.  It is the smallest integer [i]
+    between 0 and 64 inclusive such that [0 <= n < 2{^i}] (unsigned).
+
+    @since 5.5 *)
+
+val signed_bitsize: t -> int
+(** [signed_bitsize n] is the minimal number of bits needed to represent
+    [n] as a signed, two's complement binary number.
+    It is the smallest integer [i] between 1 and 64 inclusive such that
+    [-2{^i-1} <= n < 2{^i-1}] (signed).
+
+    @since 5.5 *)
+
+val leading_zeros: t -> int
+(** [leading_zeros n] is the number of leading (most significant) 0 bits in
+    the binary representation of [n].
+    It is an integer between 0 and 64 inclusive.
+    If [n] is negative, [leading_zeros n = 0] since the most significant
+    bit of [n] is 1.  [leading_zeros n = 64] if and only if [n = zero].
+    Note that [leading_zeros n + unsigned_bitsize n = 64].
+
+    @since 5.5 *)
+
+val leading_sign_bits: t -> int
+(** [leading_sign_bits n] is the number of leading (most significant)
+    sign bits in the binary representation of [n],
+    excluding the sign bit itself.
+    It is an integer between 0 and 63 inclusive.
+    For positive [n], it is the number of leading zero bits minus one.
+    For negative [n], it is the number of leading one bits minus one.
+    Note that [leading_sign_bits n + signed_bitsize n = 64].
+
+    @since 5.5 *)
+
+val trailing_zeros: t -> int
+(** [trailing_zeros n] is the number of trailing (least significant) 0 bits in
+    the binary representation of [n].
+    It is an integer between 0 and 64 inclusive.
+    It is the largest integer [i <= 64] such that [2{^i}] divides [n] evenly.
+    For example, [trailing_zeros n = 0] if and only if [n] is odd,
+    and [trailing_zeros n = 64] if and only if [n = zero].
+
+    @since 5.5 *)
+
+val seeded_hash : int -> t -> int
+(** A seeded hash function for 64-bit ints, with the same output value as
+    {!Hashtbl.seeded_hash}. This function allows this module to be passed as
+    argument to the functor {!Hashtbl.MakeSeeded}.
+
+    @since 5.1 *)
+
+val hash : t -> int
+(** An unseeded hash function for 64-bit ints, with the same output value as
+    {!Hashtbl.hash}. This function allows this module to be passed as argument
+    to the functor {!Hashtbl.Make}.
+
+    @since 5.1 *)

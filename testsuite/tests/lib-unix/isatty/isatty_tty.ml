@@ -1,10 +1,12 @@
 (* TEST
-
-* libwin32unix
-include unix
-** bytecode
-** native
-
+ include unix;
+ hasunix;
+ target-windows;
+ {
+   bytecode;
+ }{
+   native;
+ }
 *)
 
 let console =

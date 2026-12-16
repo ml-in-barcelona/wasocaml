@@ -29,7 +29,7 @@ let css_style = ref None
 let index_only = ref false
 let colorize_code = ref false
 let html_short_functors = ref false
-let charset = ref "iso-8859-1"
+let charset = ref "UTF-8"
 let show_navbar = ref true
 
 
@@ -552,7 +552,7 @@ class virtual text =
              let (html, _) = Naming.html_files m.m_name in
              bp b "<a href=\"%s\">%s</a></td>" html m.m_name;
              bs b "<td>";
-             self#html_of_info_first_sentence b m.m_info;
+             self#html_of_info_first_sentence ~with_p:false b m.m_info;
            with
              Not_found ->
                Odoc_global.pwarning (Odoc_messages.cross_module_not_found name);
@@ -727,6 +727,13 @@ class virtual info =
         )
         l
 
+    method html_of_alerts b alerts =
+      List.iter (fun { alert_name; alert_payload } ->
+          bp b "<li><b>%s %s.</b>" Odoc_messages.alert alert_name;
+          (match alert_payload with Some p -> bp b " %s" p | None -> ());
+          bp b "</li>\n"
+        ) alerts
+
     (** Print html code for a description, except for the [i_params] field.
        @param indent can be specified not to use the style of info comments;
        default is [true].
@@ -767,6 +774,7 @@ class virtual info =
           self#html_of_raised_exceptions b' info.M.i_raised_exceptions;
           self#html_of_return_opt b' info.M.i_return_value;
           self#html_of_sees b' info.M.i_sees;
+          self#html_of_alerts b' info.M.i_alerts;
           self#html_of_custom b' info.M.i_custom;
           if Buffer.length b' > 0 then
             begin
@@ -778,7 +786,7 @@ class virtual info =
 
     (** Print html code for the first sentence of a description.
        The titles and lists in this first sentence has been removed.*)
-    method html_of_info_first_sentence b info_opt =
+    method html_of_info_first_sentence ~with_p b info_opt =
       match info_opt with
         None -> ()
       | Some info ->
@@ -791,7 +799,7 @@ class virtual info =
              None -> ()
            | Some d when d = [Odoc_info.Raw ""] -> ()
            | Some d ->
-               self#html_of_text ~with_p:true b
+               self#html_of_text ~with_p b
                  (Odoc_info.text_no_title_no_list
                     (Odoc_info.first_sentence_of_text d));
                bs b "\n"
@@ -840,7 +848,7 @@ class html =
     inherit info
 
     val mutable doctype =
-      "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">\n"
+      "<!DOCTYPE html>\n"
     method character_encoding b =
       bp b
         "<meta content=\"text/html; charset=%s\" http-equiv=\"Content-Type\">\n"
@@ -1411,6 +1419,9 @@ class html =
           self#html_of_text b [Code "("];
           self#html_of_module_kind b father k2;
           self#html_of_text b [Code ")"]
+      | Module_apply_unit k1 ->
+          self#html_of_module_kind b father k1;
+          self#html_of_text b [Code "()"]
       | Module_with (k, s) ->
           (* TODO: modify when Module_with will be more detailed *)
           self#html_of_module_type_kind b father ?modu k;
@@ -1696,6 +1707,7 @@ class html =
         if r.rf_mutable then bs b (self#keyword "mutable&nbsp;") ;
         bp b "<span id=\"%s\">%s</span>&nbsp;: " (gen_name r) r.rf_name;
         self#html_of_type_expr b father r.rf_type;
+        if r.rf_atomic then bs b (self#keyword " [@atomic]") ;
         bs b ";</code></td>\n";
         (
           match r.rf_text with
@@ -1748,6 +1760,7 @@ class html =
         | Some _, Type_open -> "\n<pre>"
         | Some _, Type_variant _
         | Some _, Type_record _ -> "\n<pre>"
+        | _, Type_external _ -> "\n<pre>"
         );
       bp b "<span id=\"%s\">" (Naming.type_target t);
       bs b ((self#keyword "type")^" ");
@@ -1853,6 +1866,9 @@ class html =
           self#html_of_record ~father ~close_env (Naming.recfield_target t) b l
       | Type_open ->
           bs b "= ..";
+          bs b "</pre>"
+      | Type_external name ->
+          bs b (Printf.sprintf "= external %S" (self#escape name));
           bs b "</pre>"
       );
       bs b "\n";
@@ -2065,7 +2081,7 @@ class html =
          if complete then
            self#html_of_info ~cls: "module top" ~indent: true
          else
-           self#html_of_info_first_sentence
+           self#html_of_info_first_sentence ~with_p:true
         ) b m.m_info
       else
         ()
@@ -2096,7 +2112,7 @@ class html =
          if complete then
            self#html_of_info ~cls: "modtype top" ~indent: true
          else
-           self#html_of_info_first_sentence
+           self#html_of_info_first_sentence ~with_p:true
         ) b mt.mt_info
       else
         ()
@@ -2251,7 +2267,7 @@ class html =
        if complete then
          self#html_of_info ~cls: "class top" ~indent: true
        else
-         self#html_of_info_first_sentence
+         self#html_of_info_first_sentence ~with_p:true
       ) b c.cl_info
 
     (** Print html code for a class type. *)
@@ -2294,7 +2310,7 @@ class html =
        if complete then
          self#html_of_info ~cls: "classtype top" ~indent: true
        else
-         self#html_of_info_first_sentence
+         self#html_of_info_first_sentence ~with_p:true
       ) b ct.clt_info
 
     (** Return html code to represent a dag, represented as in Odoc_dag2html. *)
@@ -2428,7 +2444,7 @@ class html =
           if simple_name <> father_name && father_name <> "" then
             bp b "[<a href=\"%s\">%s</a>]" (fst (Naming.html_files father_name)) father_name;
           bs b "</td>\n<td>";
-          self#html_of_info_first_sentence b (info e);
+          self#html_of_info_first_sentence ~with_p:false b (info e);
           bs b "</td></tr>\n"
         end
         in

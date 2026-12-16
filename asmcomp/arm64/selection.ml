@@ -1,3 +1,4 @@
+# 2 "asmcomp/arm64/selection.ml"
 (**************************************************************************)
 (*                                                                        *)
 (*                                 OCaml                                  *)
@@ -31,7 +32,7 @@ let is_offset chunk n =
         n land 1 = 0 && n lsr 1 < 0x1000
     | Thirtytwo_unsigned | Thirtytwo_signed | Single ->
         n land 3 = 0 && n lsr 2 < 0x1000
-    | Word_int | Word_val | Double ->
+    | Sixtyfour | Word_int | Word_val | Double ->
         n land 7 = 0 && n lsr 3 < 0x1000)
 
 let is_logical_immediate n =
@@ -168,6 +169,11 @@ method! select_operation op args dbg =
           (Ispecific (Isignext (64 - n)), [k])
         | _ -> super#select_operation op args dbg
       end
+  (* Use trivial addressing mode for atomic loads *)
+  | Cload {memory_chunk; mutability; is_atomic = true} ->
+      (Iload {memory_chunk; addressing_mode = Iindexed 0;
+              mutability; is_atomic = true},
+       args)
   (* Recognize floating-point negate and multiply *)
   | Cnegf ->
       begin match args with

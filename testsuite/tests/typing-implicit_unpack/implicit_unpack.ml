@@ -1,5 +1,5 @@
 (* TEST
-   * expect
+ expect;
 *)
 
 (*
@@ -14,8 +14,9 @@
  *)
 (* ocaml -principal *)
 
-(* Use a module pattern *)
-let sort (type s) (module Set : Set.S with type elt = s) l =
+(* Use a module pattern,
+   in this test we want to avoid module-dependent functions. *)
+let sort (type s) ((module Set) : (module Set.S with type elt = s)) l =
   Set.elements (List.fold_right Set.add l Set.empty)
 ;;
 [%%expect{|
@@ -43,21 +44,23 @@ module type S = sig type t val x : t end;;
 module type S = sig type t val x : t end
 |}];;
 
-let f (module M : S with type t = int) = M.x;;
+let f ((module M) : (module S with type t = int)) = M.x;;
 [%%expect{|
 val f : (module S with type t = int) -> int = <fun>
 |}];;
 
 let f (module M : S with type t = 'a) = M.x;; (* Error *)
 [%%expect{|
-Line 1, characters 14-15:
+Line 1, characters 6-37:
 1 | let f (module M : S with type t = 'a) = M.x;; (* Error *)
-                  ^
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Error: The type of this packed module contains variables:
-       (module S with type t = 'a)
+       "(module S with type t = 'a)"
 |}];;
 
-let f (type a) (module M : S with type t = a) = M.x;;
+(* We add the parenthesis here to ensure that this function is understood
+  as a non-dependent function. *)
+let f (type a) ((module M) : (module S with type t = a)) = M.x;;
 f (module struct type t = int let x = 1 end);;
 [%%expect{|
 val f : (module S with type t = 'a) -> 'a = <fun>
@@ -82,7 +85,7 @@ Line 1, characters 9-19:
 1 | let f {s=(module M)} = M.x;; (* Error *)
              ^^^^^^^^^^
 Error: The type of this packed module contains variables:
-       (module S with type t = 'a)
+       "(module S with type t = 'a)"
 |}];;
 
 let f (type a) ({s=(module M)} : a s) = M.x;;
@@ -106,7 +109,7 @@ module type S = sig val x : int end;;
 module type S = sig val x : int end
 |}];;
 
-let f (module M : S) y (module N : S) = M.x + y + N.x;;
+let f ((module M) : (module S)) y ((module N) : (module S)) = M.x + y + N.x;;
 [%%expect{|
 val f : (module S) -> int -> (module S) -> int = <fun>
 |}];;
@@ -169,12 +172,17 @@ module type S' = sig val f : int -> int end
 |}];;
 
 (* Even works with recursion, but must be fully explicit *)
-let rec (module M : S') =
-  (module struct let f n = if n <= 0 then 1 else n * M.f (n-1) end : S')
-in M.f 3;;
+let rec (m : (module S')) =
+  let (module M) = m in
+  (module struct
+    let f n = if n <= 0 then 1 else n * M.f (n - 1)
+  end : S')
+in
+let (module M) = m in
+M.f 3
 [%%expect{|
 - : int = 6
-|}];;
+|}]
 
 (* Subtyping *)
 
@@ -305,24 +313,14 @@ module type MapT =
     type key
     type +!'a t
     val empty : 'a t
-    val is_empty : 'a t -> bool
-    val mem : key -> 'a t -> bool
     val add : key -> 'a -> 'a t -> 'a t
+    val add_to_list : key -> 'a -> 'a list t -> 'a list t
     val update : key -> ('a option -> 'a option) -> 'a t -> 'a t
     val singleton : key -> 'a -> 'a t
     val remove : key -> 'a t -> 'a t
     val merge :
       (key -> 'a option -> 'b option -> 'c option) -> 'a t -> 'b t -> 'c t
     val union : (key -> 'a -> 'a -> 'a option) -> 'a t -> 'a t -> 'a t
-    val compare : ('a -> 'a -> int) -> 'a t -> 'a t -> int
-    val equal : ('a -> 'a -> bool) -> 'a t -> 'a t -> bool
-    val iter : (key -> 'a -> unit) -> 'a t -> unit
-    val fold : (key -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
-    val for_all : (key -> 'a -> bool) -> 'a t -> bool
-    val exists : (key -> 'a -> bool) -> 'a t -> bool
-    val filter : (key -> 'a -> bool) -> 'a t -> 'a t
-    val filter_map : (key -> 'a -> 'b option) -> 'a t -> 'b t
-    val partition : (key -> 'a -> bool) -> 'a t -> 'a t * 'a t
     val cardinal : 'a t -> int
     val bindings : 'a t -> (key * 'a) list
     val min_binding : 'a t -> key * 'a
@@ -331,15 +329,29 @@ module type MapT =
     val max_binding_opt : 'a t -> (key * 'a) option
     val choose : 'a t -> key * 'a
     val choose_opt : 'a t -> (key * 'a) option
-    val split : key -> 'a t -> 'a t * 'a option * 'a t
     val find : key -> 'a t -> 'a
     val find_opt : key -> 'a t -> 'a option
     val find_first : (key -> bool) -> 'a t -> key * 'a
     val find_first_opt : (key -> bool) -> 'a t -> (key * 'a) option
     val find_last : (key -> bool) -> 'a t -> key * 'a
     val find_last_opt : (key -> bool) -> 'a t -> (key * 'a) option
+    val iter : (key -> 'a -> unit) -> 'a t -> unit
+    val fold : (key -> 'a -> 'acc -> 'acc) -> 'a t -> 'acc -> 'acc
     val map : ('a -> 'b) -> 'a t -> 'b t
     val mapi : (key -> 'a -> 'b) -> 'a t -> 'b t
+    val filter : (key -> 'a -> bool) -> 'a t -> 'a t
+    val filter_map : (key -> 'a -> 'b option) -> 'a t -> 'b t
+    val partition : (key -> 'a -> bool) -> 'a t -> 'a t * 'a t
+    val split : key -> 'a t -> 'a t * 'a option * 'a t
+    val is_empty : 'a t -> bool
+    val is_singleton : 'a t -> bool
+    val mem : key -> 'a t -> bool
+    val equal : ('a -> 'a -> bool) -> 'a t -> 'a t -> bool
+    val compare : ('a -> 'a -> int) -> 'a t -> 'a t -> int
+    val for_all : (key -> 'a -> bool) -> 'a t -> bool
+    val exists : (key -> 'a -> bool) -> 'a t -> bool
+    val to_list : 'a t -> (key * 'a) list
+    val of_list : (key * 'a) list -> 'a t
     val to_seq : 'a t -> (key * 'a) Seq.t
     val to_rev_seq : 'a t -> (key * 'a) Seq.t
     val to_seq_from : key -> 'a t -> (key * 'a) Seq.t
@@ -358,24 +370,14 @@ module SSMap :
     type key = String.t
     type 'a t = 'a Map.Make(String).t
     val empty : 'a t
-    val is_empty : 'a t -> bool
-    val mem : key -> 'a t -> bool
     val add : key -> 'a -> 'a t -> 'a t
+    val add_to_list : key -> 'a -> 'a list t -> 'a list t
     val update : key -> ('a option -> 'a option) -> 'a t -> 'a t
     val singleton : key -> 'a -> 'a t
     val remove : key -> 'a t -> 'a t
     val merge :
       (key -> 'a option -> 'b option -> 'c option) -> 'a t -> 'b t -> 'c t
     val union : (key -> 'a -> 'a -> 'a option) -> 'a t -> 'a t -> 'a t
-    val compare : ('a -> 'a -> int) -> 'a t -> 'a t -> int
-    val equal : ('a -> 'a -> bool) -> 'a t -> 'a t -> bool
-    val iter : (key -> 'a -> unit) -> 'a t -> unit
-    val fold : (key -> 'a -> 'b -> 'b) -> 'a t -> 'b -> 'b
-    val for_all : (key -> 'a -> bool) -> 'a t -> bool
-    val exists : (key -> 'a -> bool) -> 'a t -> bool
-    val filter : (key -> 'a -> bool) -> 'a t -> 'a t
-    val filter_map : (key -> 'a -> 'b option) -> 'a t -> 'b t
-    val partition : (key -> 'a -> bool) -> 'a t -> 'a t * 'a t
     val cardinal : 'a t -> int
     val bindings : 'a t -> (key * 'a) list
     val min_binding : 'a t -> key * 'a
@@ -384,15 +386,29 @@ module SSMap :
     val max_binding_opt : 'a t -> (key * 'a) option
     val choose : 'a t -> key * 'a
     val choose_opt : 'a t -> (key * 'a) option
-    val split : key -> 'a t -> 'a t * 'a option * 'a t
     val find : key -> 'a t -> 'a
     val find_opt : key -> 'a t -> 'a option
     val find_first : (key -> bool) -> 'a t -> key * 'a
     val find_first_opt : (key -> bool) -> 'a t -> (key * 'a) option
     val find_last : (key -> bool) -> 'a t -> key * 'a
     val find_last_opt : (key -> bool) -> 'a t -> (key * 'a) option
+    val iter : (key -> 'a -> unit) -> 'a t -> unit
+    val fold : (key -> 'a -> 'acc -> 'acc) -> 'a t -> 'acc -> 'acc
     val map : ('a -> 'b) -> 'a t -> 'b t
     val mapi : (key -> 'a -> 'b) -> 'a t -> 'b t
+    val filter : (key -> 'a -> bool) -> 'a t -> 'a t
+    val filter_map : (key -> 'a -> 'b option) -> 'a t -> 'b t
+    val partition : (key -> 'a -> bool) -> 'a t -> 'a t * 'a t
+    val split : key -> 'a t -> 'a t * 'a option * 'a t
+    val is_empty : 'a t -> bool
+    val is_singleton : 'a t -> bool
+    val mem : key -> 'a t -> bool
+    val equal : ('a -> 'a -> bool) -> 'a t -> 'a t -> bool
+    val compare : ('a -> 'a -> int) -> 'a t -> 'a t -> int
+    val for_all : (key -> 'a -> bool) -> 'a t -> bool
+    val exists : (key -> 'a -> bool) -> 'a t -> bool
+    val to_list : 'a t -> (key * 'a) list
+    val of_list : (key * 'a) list -> 'a t
     val to_seq : 'a t -> (key * 'a) Seq.t
     val to_rev_seq : 'a t -> (key * 'a) Seq.t
     val to_seq_from : key -> 'a t -> (key * 'a) Seq.t
@@ -471,8 +487,8 @@ module type S = sig type t end
 Line 4, characters 10-51:
 4 |   (module struct type elt = A type t = elt list end : S with type t = _ list)
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-Error: The type t in this module cannot be exported.
-       Its type contains local dependencies: elt list
+Error: The type "t" in this module cannot be exported.
+       Its type contains local dependencies: "elt list"
 |}];;
 
 type 'a s = (module S with type t = 'a);;
@@ -490,8 +506,8 @@ let x : 'a s = (module struct type t = A end);;
 Line 1, characters 23-44:
 1 | let x : 'a s = (module struct type t = A end);;
                            ^^^^^^^^^^^^^^^^^^^^^
-Error: The type t in this module cannot be exported.
-       Its type contains local dependencies: t
+Error: The type "t" in this module cannot be exported.
+       Its type contains local dependencies: "t"
 |}];;
 
 let x : 'a s = (module struct end);;
@@ -501,5 +517,5 @@ Line 1, characters 23-33:
                            ^^^^^^^^^^
 Error: Signature mismatch:
        Modules do not match: sig end is not included in S
-       The type `t' is required but not provided
+       The type "t" is required but not provided
 |}];;

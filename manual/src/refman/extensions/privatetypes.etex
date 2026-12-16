@@ -1,3 +1,7 @@
+\section{s:private-types}{Private types}
+%HEVEA\cutname{privatetypes.html}
+\ikwd{private\@\texttt{private}}
+
 Private type declarations in module signatures, of the form
 "type t = private ...", enable libraries to
 reveal some, but not all aspects of the implementation of a type to
@@ -159,7 +163,7 @@ type v = private [< t > `A]
 corresponds to private variant types. One cannot create a value of the
 private type [v], except using the constructors that are explicitly
 listed as present, "(`A n)" in this example; yet, when
-patter-matching on a [v], one should assume that any of the
+pattern-matching on a [v], one should assume that any of the
 constructors of [t] could be present.
 
 Similarly to abstract types, the variance of type parameters

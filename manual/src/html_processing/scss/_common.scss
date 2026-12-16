@@ -1,6 +1,6 @@
 // SCSS Module for manual.scss and style.scss
 
-// set this to true for integration into the ocaml.org wesite
+// set this to true for integration into the ocaml.org website
 $ocamlorg:false;
 /* ocaml logo color */
 $logocolor:#ec6a0d;
@@ -19,9 +19,9 @@ $logo_height:67px;
 @import url(https://fonts.googleapis.com/css?family=Noticia+Text:400,400i,700);
 @import url(https://fonts.googleapis.com/css?family=Fira+Sans:400,400i,500,500i,600,600i,700,700i);
 
-$font-sans: "Fira Sans", Helvetica, Arial, sans-serif;
-$font-mono: "Fira Mono", courier, monospace;
-$font-serif: "Noticia Text", Georgia, serif;
+$font-sans: "Fira Sans", sans-serif;
+$font-mono: "Fira Mono", monospace;
+$font-serif: "Noticia Text", serif;
 
 /* Reset */
 .pre,a,b,body,code,div,em,form,h1,h2,h3,h4,h5,h6,header,html,i,img,li,mark,menu,nav,object,output,p,pre,s,section,span,time,ul,td,var{
@@ -110,7 +110,7 @@ html {
     max-width:30ex;
     min-width:26ex;
     width:20%;
-    background:linear-gradient(to left,#ccc,transparent);
+    background-color: #ede8e6;
     overflow:auto;
     color:#1F2D3D;
     padding-left:2ex;
@@ -143,7 +143,8 @@ html {
 		display:block;
 		&:hover {
 		    box-shadow:none;
-		    background-color: #edbf84;}
+		    background-color: white;
+		    text-decoration: underline;}
 	    }
 	    &.top a {
 		color: #848484;

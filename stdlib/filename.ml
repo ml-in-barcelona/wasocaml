@@ -78,7 +78,6 @@ module type SYSDEPS = sig
   val is_relative : string -> bool
   val is_implicit : string -> bool
   val check_suffix : string -> string -> bool
-  val chop_suffix_opt : suffix:string -> string -> string option
   val temp_dir_name : string
   val quote : string -> string
   val quote_command :
@@ -97,21 +96,10 @@ module Unix : SYSDEPS = struct
   let is_relative n = String.length n < 1 || n.[0] <> '/'
   let is_implicit n =
     is_relative n
-    && (String.length n < 2 || String.sub n 0 2 <> "./")
-    && (String.length n < 3 || String.sub n 0 3 <> "../")
+    && not (String.starts_with ~prefix:"./" n)
+    && not (String.starts_with ~prefix:"../" n)
   let check_suffix name suff =
     String.ends_with ~suffix:suff name
-
-  let chop_suffix_opt ~suffix filename =
-    let len_s = String.length suffix and len_f = String.length filename in
-    if len_f >= len_s then
-      let r = String.sub filename (len_f - len_s) len_s in
-      if r = suffix then
-        Some (String.sub filename 0 (len_f - len_s))
-      else
-        None
-    else
-      None
 
   let temp_dir_name =
     try Sys.getenv "TMPDIR" with Not_found -> "/tmp"
@@ -139,30 +127,21 @@ module Win32 : SYSDEPS = struct
     && (String.length n < 2 || n.[1] <> ':')
   let is_implicit n =
     is_relative n
-    && (String.length n < 2 || String.sub n 0 2 <> "./")
-    && (String.length n < 2 || String.sub n 0 2 <> ".\\")
-    && (String.length n < 3 || String.sub n 0 3 <> "../")
-    && (String.length n < 3 || String.sub n 0 3 <> "..\\")
-  let check_suffix name suff =
-   String.length name >= String.length suff &&
-   (let s = String.sub name (String.length name - String.length suff)
-                            (String.length suff) in
-    String.lowercase_ascii s = String.lowercase_ascii suff)
-
-  let chop_suffix_opt ~suffix filename =
+    && not (String.starts_with ~prefix:"./" n)
+    && not (String.starts_with ~prefix:".\\" n)
+    && not (String.starts_with ~prefix:"../" n)
+    && not (String.starts_with ~prefix:"..\\" n)
+  let check_suffix filename suffix =
     let len_s = String.length suffix and len_f = String.length filename in
     if len_f >= len_s then
       let r = String.sub filename (len_f - len_s) len_s in
-      if String.lowercase_ascii r = String.lowercase_ascii suffix then
-        Some (String.sub filename 0 (len_f - len_s))
-      else
-        None
+      String.lowercase_ascii r = String.lowercase_ascii suffix
     else
-      None
+      false
 
+  external temp_dir_name: unit -> string = "caml_sys_temp_dir_name"
+  let temp_dir_name = temp_dir_name ()
 
-  let temp_dir_name =
-    try Sys.getenv "TEMP" with Not_found -> "."
   let quote s =
     let l = String.length s in
     let b = Buffer.create (l + 20) in
@@ -193,13 +172,13 @@ Quoting commands for execution by cmd.exe is difficult.
    protect it against the processing performed by the C runtime system,
    then cmd.exe's special characters are escaped with '^', using
    the "quote_cmd" function below.  For more details, see
-   https://blogs.msdn.microsoft.com/twistylittlepassagesallalike/2011/04/23
+   https://web.archive.org/web/20251122022701/https://learn.microsoft.com/en-us/archive/blogs/twistylittlepassagesallalike/everyone-quotes-command-line-arguments-the-wrong-way
 2- The command and the redirection files, if any, must be double-quoted
-   in case they contain spaces.  This quoting is interpreted by cmd.exe,
-   not by the C runtime system, hence the "quote" function above
-   cannot be used.  The two characters we don't know how to quote
-   inside a double-quoted cmd.exe string are double-quote and percent.
-   We just fail if the command name or the redirection file names
+   if they contain any of the special characters which are valid in filenames.
+   This quoting is interpreted by cmd.exe, not by the C runtime system, hence
+   the "quote" function above cannot be used.  The two characters we don't know
+   how to quote inside a double-quoted cmd.exe string are double-quote and
+   percent.  We just fail if the command name or the redirection file names
    contain a double quote (not allowed in Windows file names, anyway)
    or a percent.  See function "quote_cmd_filename" below.
 3- The whole string passed to Sys.command is then enclosed in double
@@ -212,17 +191,31 @@ Quoting commands for execution by cmd.exe is difficult.
     String.iter
       (fun c ->
         match c with
-        | '(' | ')' | '!' | '^' | '%' | '\"' | '<' | '>' | '&' | '|' ->
+        | '\n' | '\r' ->
+            failwith ("Filename.quote_command: cannot escape newline in " ^ s)
+        | '(' | ')' | '!' | '^' | '%' | ':' | '\"' | '<' | '>' | '&' | '|' ->
             Buffer.add_char b '^'; Buffer.add_char b c
         | _ ->
             Buffer.add_char b c)
       s;
     Buffer.contents b
   let quote_cmd_filename f =
-    if String.contains f '\"' || String.contains f '%' then
+    (* In cmd.exe, forward slashes in the program path (argument 0) are
+       interpreted as introducing a flag. *)
+    let f =
+      if String.contains f '/' then
+        String.map (function '/' -> '\\' | c -> c) f
+      else f
+    in
+    if String.exists (function
+              | '\n' | '\r' | '\"' | '%' -> true
+              | _ -> false) f then
       failwith ("Filename.quote_command: bad file name " ^ f)
-    else if String.contains f ' ' then
-      "\"" ^ f ^ "\""
+    else if String.exists (function
+              | ' ' | '\t' | '(' | ')' | '^' | '<' | '>' | '&' | '|' | '!'
+                  -> true
+              | _ -> false) f then
+      String.concat "" ["\""; f; "\""]
     else
       f
   (* Redirections in cmd.exe: see https://ss64.com/nt/syntax-redirection.html
@@ -270,7 +263,6 @@ module Cygwin : SYSDEPS = struct
   let is_relative = Win32.is_relative
   let is_implicit = Win32.is_implicit
   let check_suffix = Win32.check_suffix
-  let chop_suffix_opt = Win32.chop_suffix_opt
   let temp_dir_name = Unix.temp_dir_name
   let quote = Unix.quote
   let quote_command = Unix.quote_command
@@ -296,6 +288,11 @@ let chop_suffix name suff =
   if check_suffix name suff
   then String.sub name 0 (String.length name - String.length suff)
   else invalid_arg "Filename.chop_suffix"
+
+let chop_suffix_opt ~suffix name =
+  if check_suffix name suffix
+  then Some (String.sub name 0 (String.length name - String.length suffix))
+  else None
 
 let extension_len name =
   let rec check i0 i =
@@ -326,35 +323,49 @@ let remove_extension name =
 external open_desc: string -> open_flag list -> int -> int = "caml_sys_open"
 external close_desc: int -> unit = "caml_sys_close"
 
-let prng = lazy(Random.State.make_self_init ())
+let prng_key =
+  Domain.DLS.new_key Random.State.make_self_init
 
 let temp_file_name temp_dir prefix suffix =
-  let rnd = (Random.State.bits (Lazy.force prng)) land 0xFFFFFF in
+  let random_state = Domain.DLS.get prng_key in
+  let rnd = (Random.State.bits random_state) land 0xFFFFFF in
   concat temp_dir (Printf.sprintf "%s%06x%s" prefix rnd suffix)
 
+let current_temp_dir_name =
+  Domain.DLS.new_key ~split_from_parent:Fun.id (fun () -> temp_dir_name)
 
-let current_temp_dir_name = ref temp_dir_name
+let set_temp_dir_name s = Domain.DLS.set current_temp_dir_name s
+let get_temp_dir_name () = Domain.DLS.get current_temp_dir_name
 
-let set_temp_dir_name s = current_temp_dir_name := s
-let get_temp_dir_name () = !current_temp_dir_name
-
-let temp_file ?(temp_dir = !current_temp_dir_name) prefix suffix =
+let temp_file ?(temp_dir = Domain.DLS.get current_temp_dir_name) prefix suffix =
   let rec try_name counter =
     let name = temp_file_name temp_dir prefix suffix in
     try
       close_desc(open_desc name [Open_wronly; Open_creat; Open_excl] 0o600);
       name
     with Sys_error _ as e ->
-      if counter >= 1000 then raise e else try_name (counter + 1)
+      if counter >= 20 then raise e else try_name (counter + 1)
   in try_name 0
 
 let open_temp_file ?(mode = [Open_text]) ?(perms = 0o600)
-                   ?(temp_dir = !current_temp_dir_name) prefix suffix =
+    ?(temp_dir = Domain.DLS.get current_temp_dir_name)
+    prefix suffix =
   let rec try_name counter =
     let name = temp_file_name temp_dir prefix suffix in
     try
       (name,
        open_out_gen (Open_wronly::Open_creat::Open_excl::mode) perms name)
     with Sys_error _ as e ->
-      if counter >= 1000 then raise e else try_name (counter + 1)
+      if counter >= 20 then raise e else try_name (counter + 1)
+  in try_name 0
+
+let temp_dir ?(temp_dir = Domain.DLS.get current_temp_dir_name)
+    ?(perms = 0o700) prefix suffix =
+  let rec try_name counter =
+    let name = temp_file_name temp_dir prefix suffix in
+    try
+      Sys.mkdir name perms;
+      name
+    with Sys_error _ as e ->
+      if counter >= 20 then raise e else try_name (counter + 1)
   in try_name 0

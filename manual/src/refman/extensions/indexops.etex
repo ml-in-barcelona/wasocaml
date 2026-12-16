@@ -1,7 +1,9 @@
+\section{s:index-operators}{Extended indexing operators }
+%HEVEA\cutname{indexops.html}
+
 (Introduced in 4.06)
 
 \begin{syntax}
-
 dot-ext:
    | dot-operator-char { operator-char }
 ;

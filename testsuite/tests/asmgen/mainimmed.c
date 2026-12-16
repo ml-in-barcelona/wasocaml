@@ -17,12 +17,11 @@ void caml_ml_array_bound_error(void)
 
 /* One round of testing */
 
-#define FMT ARCH_INTNAT_PRINTF_FORMAT
-
 static void check(int i, intnat x, intnat result, intnat expected)
 {
   if (result != expected) {
-    printf("Test %d, argument %"FMT"d: got %"FMT"d, expected %"FMT"d\n",
+    printf("Test %d, argument %" CAML_PRIdNAT ": got %" CAML_PRIdNAT ", "
+           "expected %" CAML_PRIdNAT "\n",
            i, x, result, expected);
   }
 }
@@ -72,7 +71,6 @@ static intnat rnd(void)
 
 int main(int argc, char **argv)
 {
-  int i;
-  for (i = 0; i < NUM_RANDOM_ITERATIONS; i++) do_test(rnd());
+  for (int i = 0; i < NUM_RANDOM_ITERATIONS; i++) do_test(rnd());
   return 0;
 }

@@ -13,28 +13,28 @@
 /*                                                                        */
 /**************************************************************************/
 
-#include <stdio.h>
+#define CAML_INTERNALS
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
 #include <caml/signals.h>
-#include "unixsupport.h"
+#include <caml/osdeps.h>
+#include "caml/unixsupport.h"
 
-CAMLprim value unix_rename(value path1, value path2)
+CAMLprim value caml_unix_rename(value oldname, value newname)
 {
-  CAMLparam2(path1, path2);
-  char * p1;
-  char * p2;
+  char_os * p_old;
+  char_os * p_new;
   int ret;
-  caml_unix_check_path(path1, "rename");
-  caml_unix_check_path(path2, "rename");
-  p1 = caml_stat_strdup(String_val(path1));
-  p2 = caml_stat_strdup(String_val(path2));
+  caml_unix_check_path(oldname, "rename");
+  caml_unix_check_path(newname, "rename");
+  p_old = caml_stat_strdup_to_os(String_val(oldname));
+  p_new = caml_stat_strdup_to_os(String_val(newname));
   caml_enter_blocking_section();
-  ret = rename(p1, p2);
+  ret = rename_os(p_old, p_new);
   caml_leave_blocking_section();
-  caml_stat_free(p2);
-  caml_stat_free(p1);
+  caml_stat_free(p_new);
+  caml_stat_free(p_old);
   if (ret == -1)
-    uerror("rename", path1);
-  CAMLreturn(Val_unit);
+    caml_uerror("rename", oldname);
+  return Val_unit;
 }

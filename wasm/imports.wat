@@ -18,6 +18,13 @@
       (field $b (ref $Gen_block)) (field $ib (mut i32))
       (field $count (mut i32)) (field $next (ref null $Pending))))
 
+  (type $Int64s (sub final (array (mut i64))))
+  ;; A mutex or a condition; $id stands for its address in comparisons
+  (type $Sync (struct (field $id i32) (field $locked (mut i32))))
+  (type $Blake2
+    (struct (field $h (ref $Int64s)) (field $length (mut i64))
+      (field $buffer (ref $String)) (field $used (mut i32))))
+
   (import "js_runtime" "memory" (memory 1))
   (import "js_runtime" "write" (func $js_write (param i32 i32)))
   (import "js_runtime" "putchar" (func $js_putchar (param i32 i32)))
@@ -77,6 +84,15 @@
     (func $caml_raise_not_found (result (ref eq))))
   (import "runtime" "caml_array_bound_error"
     (func $caml_array_bound_error (result (ref eq))))
+  (import "runtime" "callback"
+    (func $callback (param (ref eq) (ref eq)) (result i32 (ref eq))))
+  (import "runtime" "caml_raise"
+    (func $caml_raise (param (ref eq)) (result (ref eq))))
+  (import "runtime" "no_effects"
+    (func $no_effects (param (ref eq)) (result (ref eq))))
+  (import "runtime" "dls_get"
+    (func $dls_get (param (ref eq)) (result (ref eq))))
+  (import "runtime" "dls_set" (func $dls_set (param (ref eq))))
   (import "runtime" "string_eq"
     (func $string_eq (param (ref eq) (ref eq)) (result (ref eq))))
   (import "runtime" "string_neq"
@@ -257,7 +273,8 @@
       (array.new_data $String $unsupported (i32.const 0) (i32.const 31))))
 
   (func (export "caml_sys_close") (export "caml_sys_file_exists")
-    (export "caml_sys_is_directory") (export "caml_sys_remove")
+    (export "caml_sys_is_directory") (export "caml_sys_is_regular_file")
+    (export "caml_sys_remove")
     (export "caml_sys_chdir") (export "caml_sys_rmdir")
     (export "caml_sys_getcwd") (export "caml_sys_read_directory")
     (export "caml_sys_system_command") (export "caml_ml_input_char")
@@ -279,7 +296,7 @@
     (param (ref eq) (ref eq) (ref eq)) (result (ref eq))
     (return_call $no_file_system))
 
-  (func (export "caml_ml_input")
+  (func (export "caml_ml_input") (export "caml_ml_input_bigarray")
     (param (ref eq) (ref eq) (ref eq) (ref eq)) (result (ref eq))
     (return_call $no_file_system))
 
@@ -301,34 +318,35 @@
     (param (ref eq) (ref eq) (ref eq) (ref eq) (ref eq)) (result (ref eq))
     (return_call $no_marshal))
 
-  (func (export "caml_ba_num_dims") (export "caml_ba_kind")
-    (export "caml_ba_layout") (export "caml_ba_get_1")
+  (func (export "caml_ba_get_1")
     (export "caml_ba_get_2") (export "caml_ba_get_3")
     (export "caml_ba_set_1") (export "caml_ba_set_2")
     (export "caml_ba_set_3")
     (param (ref eq)) (result (ref eq))
     (return_call $no_bigarray))
 
-  (func (export "caml_ba_get_generic") (export "caml_ba_dim")
+  (func (export "caml_ba_get_generic")
     (export "caml_ba_change_layout") (export "caml_ba_slice")
-    (export "caml_ba_blit") (export "caml_ba_fill")
     (export "caml_ba_reshape")
     (param (ref eq) (ref eq)) (result (ref eq))
     (return_call $no_bigarray))
 
-  (func (export "caml_ba_create") (export "caml_ba_set_generic")
-    (export "caml_ba_sub")
+  (func (export "caml_ba_set_generic") (export "caml_ba_sub")
     (param (ref eq) (ref eq) (ref eq)) (result (ref eq))
     (return_call $no_bigarray))
 
   (func (export "caml_obj_reachable_words") (export "caml_memprof_stop")
     (export "caml_convert_raw_backtrace_slot")
-    (export "caml_raw_backtrace_next_slot")
+    (export "caml_raw_backtrace_next_slot") (export "caml_memprof_discard")
+    (export "caml_gc_tweak_get")
+    (export "caml_sys_convert_signal_number")
+    (export "caml_sys_rev_convert_signal_number")
     (param (ref eq)) (result (ref eq))
     (return_call $unsupported))
 
   (func (export "caml_obj_raw_field") (export "caml_obj_truncate")
     (export "caml_obj_add_offset") (export "caml_raw_backtrace_slot")
+    (export "caml_gc_tweak_set")
     (param (ref eq) (ref eq)) (result (ref eq))
     (return_call $unsupported))
 
@@ -364,6 +382,73 @@
 
   (func (export "caml_lazy_make_forward") (param $v (ref eq)) (result (ref eq))
     (array.new_fixed $Gen_block 2 (ref.i31 (i32.const 250)) (local.get $v)))
+
+  (func $set_tag (param $block (ref eq)) (param $tag i32) (result (ref eq))
+    (array.set $Gen_block (ref.cast (ref $Gen_block) (local.get $block))
+      (i32.const 0) (ref.i31 (local.get $tag)))
+    (global.get $unit))
+
+  (func (export "caml_lazy_update_to_forcing") (param $v (ref eq))
+    (result (ref eq))
+    (if (ref.test (ref i31) (local.get $v))
+      (then (return (ref.i31 (i32.const 1)))))
+    (if (i32.ne (call $tag (local.get $v)) (i32.const 246))
+      (then (return (ref.i31 (i32.const 1)))))
+    (return_call $set_tag (local.get $v) (i32.const 244)))
+
+  (func (export "caml_lazy_reset_to_lazy") (param $v (ref eq))
+    (result (ref eq))
+    (return_call $set_tag (local.get $v) (i32.const 246)))
+
+  (func (export "caml_lazy_update_to_forward") (param $v (ref eq))
+    (result (ref eq))
+    (return_call $set_tag (local.get $v) (i32.const 250)))
+
+  ;; Recursive values: allocated first, then filled
+
+  (func (export "caml_alloc_dummy") (param $size (ref eq)) (result (ref eq))
+    (return_call $make_block (ref.i31 (i32.const 0))
+      (call $int (local.get $size))))
+
+  (func (export "caml_alloc_dummy_lazy") (param (ref eq)) (result (ref eq))
+    (return_call $make_block (ref.i31 (i32.const 0)) (i32.const 1)))
+
+  (func (export "caml_alloc_dummy_array") (param $size (ref eq))
+    (result (ref eq))
+    (return_call $new_array (i32.const 0) (call $int (local.get $size))))
+
+  (func (export "caml_alloc_dummy_float") (param $size (ref eq))
+    (result (ref eq))
+    (return_call $new_array (i32.const 1) (call $int (local.get $size))))
+
+  (func $update_dummy (export "caml_update_dummy") (param $dummy (ref eq))
+    (param $v (ref eq)) (result (ref eq))
+    (local $b (ref $Gen_block))
+    (if (ref.test (ref $FloatArray) (local.get $v))
+      (then
+        (call $blit (local.get $v) (i32.const 0)
+          (local.get $dummy) (i32.const 0) (call $size (local.get $v))))
+      (else
+        (local.set $b (ref.cast (ref $Gen_block) (local.get $v)))
+        (array.copy $Gen_block $Gen_block
+          (ref.cast (ref $Gen_block) (local.get $dummy)) (i32.const 0)
+          (local.get $b) (i32.const 0) (array.len (local.get $b)))))
+    (global.get $unit))
+
+  (func (export "caml_update_dummy_lazy") (param $dummy (ref eq))
+    (param $v (ref eq)) (result (ref eq))
+    (local $tag i32)
+    (if (i32.eqz (ref.test (ref i31) (local.get $v)))
+      (then
+        (local.set $tag (call $tag (local.get $v)))
+        (if
+          (i32.or (i32.eq (local.get $tag) (i32.const 246))
+            (i32.or (i32.eq (local.get $tag) (i32.const 244))
+              (i32.eq (local.get $tag) (i32.const 250))))
+          (then
+            (return_call $update_dummy (local.get $dummy) (local.get $v))))))
+    (call $set_field (local.get $dummy) (i32.const 0) (local.get $v))
+    (return_call $set_tag (local.get $dummy) (i32.const 250)))
 
   (func $make_block (param $tag (ref eq)) (param $size i32)
     (result (ref $Gen_block))
@@ -539,8 +624,36 @@
           (br $next))))
     (i32.const 0))
 
+  (func $compare_int64 (param $a i64) (param $b i64) (result i32)
+    (i32.sub (i64.gt_s (local.get $a) (local.get $b))
+      (i64.lt_s (local.get $a) (local.get $b))))
+
+  (func $compare_int64s (param $a (ref $Int64s)) (param $b (ref $Int64s))
+    (result i32)
+    (local $i i32) (local $res i32)
+    (local.set $res
+      (call $order (array.len (local.get $a)) (array.len (local.get $b))))
+    (loop $next
+      (if
+        (i32.and (i32.eqz (local.get $res))
+          (i32.lt_u (local.get $i) (array.len (local.get $a))))
+        (then
+          (local.set $res
+            (call $compare_int64
+              (array.get $Int64s (local.get $a) (local.get $i))
+              (array.get $Int64s (local.get $b) (local.get $i))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $next))))
+    (local.get $res))
+
+  (func $abstract_value (result i32)
+    (drop
+      (call $caml_invalid_argument
+        (array.new_data $String $abstract_value
+          (i32.const 0) (i32.const 23))))
+    (i32.const 0))
+
   (func $compare_custom (param $a (ref eq)) (param $b (ref eq)) (result i32)
-    (local $la i64) (local $lb i64)
     (if (ref.test (ref $Int32) (local.get $a))
       (then
         (if (i32.eqz (ref.test (ref $Int32) (local.get $b)))
@@ -549,10 +662,28 @@
           (struct.get $Int32 0 (ref.cast (ref $Int32) (local.get $a)))
           (struct.get $Int32 0 (ref.cast (ref $Int32) (local.get $b))))))
     (if (ref.test (ref $Int32) (local.get $b)) (then (return (i32.const 1))))
-    (local.set $la (struct.get $Int64 0 (ref.cast (ref $Int64) (local.get $a))))
-    (local.set $lb (struct.get $Int64 0 (ref.cast (ref $Int64) (local.get $b))))
-    (i32.sub (i64.gt_s (local.get $la) (local.get $lb))
-      (i64.lt_s (local.get $la) (local.get $lb))))
+    (if
+      (i32.and (ref.test (ref $Int64) (local.get $a))
+        (ref.test (ref $Int64) (local.get $b)))
+      (then
+        (return_call $compare_int64
+          (struct.get $Int64 0 (ref.cast (ref $Int64) (local.get $a)))
+          (struct.get $Int64 0 (ref.cast (ref $Int64) (local.get $b))))))
+    (if
+      (i32.and (ref.test (ref $Int64s) (local.get $a))
+        (ref.test (ref $Int64s) (local.get $b)))
+      (then
+        (return_call $compare_int64s
+          (ref.cast (ref $Int64s) (local.get $a))
+          (ref.cast (ref $Int64s) (local.get $b)))))
+    (if
+      (i32.and (ref.test (ref $Sync) (local.get $a))
+        (ref.test (ref $Sync) (local.get $b)))
+      (then
+        (return_call $order
+          (struct.get $Sync $id (ref.cast (ref $Sync) (local.get $a)))
+          (struct.get $Sync $id (ref.cast (ref $Sync) (local.get $b))))))
+    (return_call $abstract_value))
 
   (data $functional_value "compare: functional value")
   (data $abstract_value "compare: abstract value")
@@ -639,11 +770,7 @@
             (return (i32.const 0))))
         (if (i32.eq (local.get $ta) (i32.const 251))
           (then
-            (drop
-              (call $caml_invalid_argument
-                (array.new_data $String $abstract_value
-                  (i32.const 0) (i32.const 23))))
-            (return (i32.const 0))))
+            (return_call $abstract_value)))
         (if (i32.eq (local.get $ta) (i32.const 248))
           (then
             (local.set $res
@@ -835,8 +962,52 @@
           (br $next))))
     (i32.xor (local.get $h) (local.get $len)))
 
+  (func $final_mix (param $h i32) (result (ref eq))
+    (local.set $h
+      (i32.mul
+        (i32.xor (local.get $h) (i32.shr_u (local.get $h) (i32.const 16)))
+        (i32.const 0x85ebca6b)))
+    (local.set $h
+      (i32.mul
+        (i32.xor (local.get $h) (i32.shr_u (local.get $h) (i32.const 13)))
+        (i32.const 0xc2b2ae35)))
+    (ref.i31
+      (i32.and
+        (i32.xor (local.get $h) (i32.shr_u (local.get $h) (i32.const 16)))
+        (i32.const 0x3fffffff))))
+
+  (func (export "caml_string_hash") (param $seed (ref eq)) (param $s (ref eq))
+    (result (ref eq))
+    (return_call $final_mix
+      (call $mix_string (call $int (local.get $seed))
+        (call $string (local.get $s)))))
+
+  (func $hash_int64s (param $a (ref $Int64s)) (result i32)
+    (local $h i32) (local $i i32) (local $bits i64)
+    (loop $next
+      (if
+        (i32.and (i32.lt_u (local.get $i) (array.len (local.get $a)))
+          (i32.lt_u (local.get $i) (i32.const 32)))
+        (then
+          (local.set $bits (array.get $Int64s (local.get $a) (local.get $i)))
+          (local.set $h
+            (call $mix
+              (call $mix (local.get $h) (i32.wrap_i64 (local.get $bits)))
+              (i32.wrap_i64 (i64.shr_u (local.get $bits) (i64.const 32)))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $next))))
+    (local.get $h))
+
   (func $custom_hash (param $v (ref eq)) (result i32)
     (local $bits i64)
+    (if (ref.test (ref $Int64s) (local.get $v))
+      (then
+        (return_call $hash_int64s (ref.cast (ref $Int64s) (local.get $v)))))
+    (if (ref.test (ref $Sync) (local.get $v))
+      (then
+        (return (struct.get $Sync $id (ref.cast (ref $Sync) (local.get $v))))))
+    (if (ref.test (ref $Blake2) (local.get $v))
+      (then (return (i32.const 0))))
     (if (ref.test (ref $Int32) (local.get $v))
       (then
         (return (struct.get $Int32 0 (ref.cast (ref $Int32) (local.get $v))))))
@@ -954,24 +1125,225 @@
         (local.set $v (array.get $Array (local.get $queue) (local.get $rd)))
         (local.set $rd (i32.add (local.get $rd) (i32.const 1)))
         (br $next)))
-    (local.set $h
-      (i32.mul
-        (i32.xor (local.get $h) (i32.shr_u (local.get $h) (i32.const 16)))
-        (i32.const 0x85ebca6b)))
-    (local.set $h
-      (i32.mul
-        (i32.xor (local.get $h) (i32.shr_u (local.get $h) (i32.const 13)))
-        (i32.const 0xc2b2ae35)))
-    (ref.i31
-      (i32.and
-        (i32.xor (local.get $h) (i32.shr_u (local.get $h) (i32.const 16)))
-        (i32.const 0x3fffffff))))
+    (return_call $final_mix (local.get $h)))
 
-  (func (export "caml_md5_string") (param $s (ref eq)) (param $pos (ref eq))
+  (func (export "caml_md5_string") (export "caml_md5_bytes")
+    (param $s (ref eq)) (param $pos (ref eq))
     (param $len (ref eq)) (result (ref eq))
     (call $to_memory (call $string (local.get $s)) (call $int (local.get $pos))
       (call $int (local.get $len)))
     (return_call $of_memory (call $js_md5 (call $int (local.get $len)))))
+
+  ;; =======
+  ;; BLAKE2b
+  ;; =======
+
+  (global $blake2_iv (ref $Int64s)
+    (array.new_fixed $Int64s 8
+      (i64.const 0x6a09e667f3bcc908)
+      (i64.const 0xbb67ae8584caa73b)
+      (i64.const 0x3c6ef372fe94f82b)
+      (i64.const 0xa54ff53a5f1d36f1)
+      (i64.const 0x510e527fade682d1)
+      (i64.const 0x9b05688c2b3e6c1f)
+      (i64.const 0x1f83d9abfb41bd6b)
+      (i64.const 0x5be0cd19137e2179)))
+
+  (data $blake2_sigma
+    "\00\01\02\03\04\05\06\07\08\09\0a\0b\0c\0d\0e\0f"
+    "\0e\0a\04\08\09\0f\0d\06\01\0c\00\02\0b\07\05\03"
+    "\0b\08\0c\00\05\02\0f\0d\0a\0e\03\06\07\01\09\04"
+    "\07\09\03\01\0d\0c\0b\0e\02\06\05\0a\04\00\0f\08"
+    "\09\00\05\07\02\04\0a\0f\0e\01\0b\0c\06\08\03\0d"
+    "\02\0c\06\0a\00\0b\08\03\04\0d\07\05\0f\0e\01\09"
+    "\0c\05\01\0f\0e\0d\04\0a\00\07\06\03\09\02\08\0b"
+    "\0d\0b\07\0e\0c\01\03\09\05\00\0f\04\08\06\02\0a"
+    "\06\0f\0e\09\0b\03\00\08\0c\02\0d\07\01\04\0a\05"
+    "\0a\02\08\04\07\06\01\05\0f\0b\09\0e\03\0c\0d\00")
+
+  (func $blake2_mix (param $v (ref $Int64s)) (param $a i32) (param $b i32)
+    (param $c i32) (param $d i32) (param $x i64) (param $y i64)
+    (array.set $Int64s (local.get $v) (local.get $a)
+      (i64.add (i64.add (array.get $Int64s (local.get $v) (local.get $a))
+        (array.get $Int64s (local.get $v) (local.get $b))) (local.get $x)))
+    (array.set $Int64s (local.get $v) (local.get $d)
+      (i64.rotr (i64.xor (array.get $Int64s (local.get $v) (local.get $d))
+        (array.get $Int64s (local.get $v) (local.get $a))) (i64.const 32)))
+    (array.set $Int64s (local.get $v) (local.get $c)
+      (i64.add (array.get $Int64s (local.get $v) (local.get $c))
+        (array.get $Int64s (local.get $v) (local.get $d))))
+    (array.set $Int64s (local.get $v) (local.get $b)
+      (i64.rotr (i64.xor (array.get $Int64s (local.get $v) (local.get $b))
+        (array.get $Int64s (local.get $v) (local.get $c))) (i64.const 24)))
+    (array.set $Int64s (local.get $v) (local.get $a)
+      (i64.add (i64.add (array.get $Int64s (local.get $v) (local.get $a))
+        (array.get $Int64s (local.get $v) (local.get $b))) (local.get $y)))
+    (array.set $Int64s (local.get $v) (local.get $d)
+      (i64.rotr (i64.xor (array.get $Int64s (local.get $v) (local.get $d))
+        (array.get $Int64s (local.get $v) (local.get $a))) (i64.const 16)))
+    (array.set $Int64s (local.get $v) (local.get $c)
+      (i64.add (array.get $Int64s (local.get $v) (local.get $c))
+        (array.get $Int64s (local.get $v) (local.get $d))))
+    (array.set $Int64s (local.get $v) (local.get $b)
+      (i64.rotr (i64.xor (array.get $Int64s (local.get $v) (local.get $b))
+        (array.get $Int64s (local.get $v) (local.get $c))) (i64.const 63))))
+
+  (func $blake2_compress (param $ctx (ref $Blake2)) (param $last i32)
+    (local $v (ref $Int64s)) (local $h (ref $Int64s)) (local $m (ref $Int64s))
+    (local $sigma (ref $String)) (local $i i32) (local $j i32) (local $k i32)
+    (local.set $h (struct.get $Blake2 $h (local.get $ctx)))
+    (struct.set $Blake2 $length (local.get $ctx)
+      (i64.add (struct.get $Blake2 $length (local.get $ctx))
+        (i64.extend_i32_u (struct.get $Blake2 $used (local.get $ctx)))))
+    (local.set $v (array.new_default $Int64s (i32.const 16)))
+    (array.copy $Int64s $Int64s (local.get $v) (i32.const 0)
+      (local.get $h) (i32.const 0) (i32.const 8))
+    (array.copy $Int64s $Int64s (local.get $v) (i32.const 8)
+      (global.get $blake2_iv) (i32.const 0) (i32.const 8))
+    (array.set $Int64s (local.get $v) (i32.const 12)
+      (i64.xor (array.get $Int64s (local.get $v) (i32.const 12))
+        (struct.get $Blake2 $length (local.get $ctx))))
+    (if (local.get $last)
+      (then
+        (array.set $Int64s (local.get $v) (i32.const 14)
+          (i64.xor (array.get $Int64s (local.get $v) (i32.const 14))
+            (i64.const -1)))))
+    (local.set $m (array.new_default $Int64s (i32.const 16)))
+    (loop $next_byte
+      (local.set $k (i32.shr_u (local.get $i) (i32.const 3)))
+      (array.set $Int64s (local.get $m) (local.get $k)
+        (i64.or (array.get $Int64s (local.get $m) (local.get $k))
+          (i64.shl
+            (i64.extend_i32_u
+              (array.get_u $String (struct.get $Blake2 $buffer (local.get $ctx))
+                (local.get $i)))
+            (i64.extend_i32_u
+              (i32.shl (i32.and (local.get $i) (i32.const 7)) (i32.const 3))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $next_byte (i32.lt_u (local.get $i) (i32.const 128))))
+    (local.set $sigma
+      (array.new_data $String $blake2_sigma (i32.const 0) (i32.const 160)))
+    (local.set $i (i32.const 0))
+    (loop $next_mix
+      ;; $j: which of the 8 mixes of the round; $k: 1 for the diagonal ones
+      (local.set $j (i32.and (local.get $i) (i32.const 7)))
+      (local.set $k (i32.shr_u (local.get $j) (i32.const 2)))
+      (call $blake2_mix (local.get $v)
+        (i32.and (local.get $j) (i32.const 3))
+        (i32.add (i32.const 4)
+          (i32.and (i32.add (local.get $j) (local.get $k)) (i32.const 3)))
+        (i32.add (i32.const 8)
+          (i32.and
+            (i32.add (local.get $j) (i32.mul (local.get $k) (i32.const 2)))
+            (i32.const 3)))
+        (i32.add (i32.const 12)
+          (i32.and
+            (i32.add (local.get $j) (i32.mul (local.get $k) (i32.const 3)))
+            (i32.const 3)))
+        (array.get $Int64s (local.get $m)
+          (array.get_u $String (local.get $sigma)
+            (i32.rem_u (i32.shl (local.get $i) (i32.const 1)) (i32.const 160))))
+        (array.get $Int64s (local.get $m)
+          (array.get_u $String (local.get $sigma)
+            (i32.add (i32.const 1)
+              (i32.rem_u (i32.shl (local.get $i) (i32.const 1))
+                (i32.const 160))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $next_mix (i32.lt_u (local.get $i) (i32.const 96))))
+    (local.set $i (i32.const 0))
+    (loop $next_word
+      (array.set $Int64s (local.get $h) (local.get $i)
+        (i64.xor (array.get $Int64s (local.get $h) (local.get $i))
+          (i64.xor (array.get $Int64s (local.get $v) (local.get $i))
+            (array.get $Int64s (local.get $v)
+              (i32.add (local.get $i) (i32.const 8))))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br_if $next_word (i32.lt_u (local.get $i) (i32.const 8))))
+    (struct.set $Blake2 $used (local.get $ctx) (i32.const 0)))
+
+  (func $blake2_create (export "caml_blake2_create") (param $size (ref eq))
+    (param $key (ref eq)) (result (ref eq))
+    (local $h (ref $Int64s)) (local $buffer (ref $String)) (local $len i32)
+    (local.set $len (array.len (call $string (local.get $key))))
+    (if (i32.gt_u (local.get $len) (i32.const 64))
+      (then (local.set $len (i32.const 64))))
+    (local.set $h (array.new_default $Int64s (i32.const 8)))
+    (array.copy $Int64s $Int64s (local.get $h) (i32.const 0)
+      (global.get $blake2_iv) (i32.const 0) (i32.const 8))
+    (array.set $Int64s (local.get $h) (i32.const 0)
+      (i64.xor (array.get $Int64s (local.get $h) (i32.const 0))
+        (i64.extend_i32_u
+          (i32.or (i32.const 0x01010000)
+            (i32.or
+              (i32.shl (array.len (call $string (local.get $key)))
+                (i32.const 8))
+              (call $int (local.get $size)))))))
+    (local.set $buffer (array.new_default $String (i32.const 128)))
+    (array.copy $String $String (local.get $buffer) (i32.const 0)
+      (call $string (local.get $key)) (i32.const 0) (local.get $len))
+    (struct.new $Blake2 (local.get $h) (i64.const 0) (local.get $buffer)
+      (select (i32.const 128) (i32.const 0) (local.get $len))))
+
+  (func $blake2_update (export "caml_blake2_update") (param $ctx (ref eq))
+    (param $src (ref eq)) (param $pos (ref eq)) (param $len (ref eq))
+    (result (ref eq))
+    (local $c (ref $Blake2)) (local $i i32) (local $left i32) (local $n i32)
+    (local.set $c (ref.cast (ref $Blake2) (local.get $ctx)))
+    (local.set $i (call $int (local.get $pos)))
+    (local.set $left (call $int (local.get $len)))
+    (loop $next
+      (if (local.get $left)
+        (then
+          (if (i32.eq (struct.get $Blake2 $used (local.get $c)) (i32.const 128))
+            (then (call $blake2_compress (local.get $c) (i32.const 0))))
+          (local.set $n
+            (i32.sub (i32.const 128) (struct.get $Blake2 $used (local.get $c))))
+          (if (i32.lt_u (local.get $left) (local.get $n))
+            (then (local.set $n (local.get $left))))
+          (array.copy $String $String
+            (struct.get $Blake2 $buffer (local.get $c))
+            (struct.get $Blake2 $used (local.get $c))
+            (call $string (local.get $src)) (local.get $i) (local.get $n))
+          (struct.set $Blake2 $used (local.get $c)
+            (i32.add (struct.get $Blake2 $used (local.get $c)) (local.get $n)))
+          (local.set $i (i32.add (local.get $i) (local.get $n)))
+          (local.set $left (i32.sub (local.get $left) (local.get $n)))
+          (br $next))))
+    (global.get $unit))
+
+  (func $blake2_final (export "caml_blake2_final") (param $ctx (ref eq))
+    (param $size (ref eq)) (result (ref eq))
+    (local $c (ref $Blake2)) (local $r (ref $String)) (local $i i32)
+    (local.set $c (ref.cast (ref $Blake2) (local.get $ctx)))
+    (array.fill $String (struct.get $Blake2 $buffer (local.get $c))
+      (struct.get $Blake2 $used (local.get $c)) (i32.const 0)
+      (i32.sub (i32.const 128) (struct.get $Blake2 $used (local.get $c))))
+    (call $blake2_compress (local.get $c) (i32.const 1))
+    (local.set $r (array.new_default $String (call $int (local.get $size))))
+    (loop $next
+      (if (i32.lt_u (local.get $i) (array.len (local.get $r)))
+        (then
+          (array.set $String (local.get $r) (local.get $i)
+            (i32.wrap_i64
+              (i64.shr_u
+                (array.get $Int64s (struct.get $Blake2 $h (local.get $c))
+                  (i32.shr_u (local.get $i) (i32.const 3)))
+                (i64.extend_i32_u
+                  (i32.shl (i32.and (local.get $i) (i32.const 7))
+                    (i32.const 3))))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $next))))
+    (local.get $r))
+
+  (func (export "caml_blake2_string") (export "caml_blake2_bytes")
+    (param $size (ref eq)) (param $key (ref eq)) (param $src (ref eq))
+    (param $pos (ref eq)) (param $len (ref eq)) (result (ref eq))
+    (local $ctx (ref eq))
+    (local.set $ctx (call $blake2_create (local.get $size) (local.get $key)))
+    (drop
+      (call $blake2_update (local.get $ctx) (local.get $src) (local.get $pos)
+        (local.get $len)))
+    (return_call $blake2_final (local.get $ctx) (local.get $size)))
 
   ;; ======
   ;; Floats
@@ -1450,7 +1822,8 @@
 
   (data $make_array "Array.make")
 
-  (func (export "caml_make_vect") (param $size (ref eq)) (param $v (ref eq))
+  (func (export "caml_array_make") (export "caml_make_vect")
+    (param $size (ref eq)) (param $v (ref eq))
     (result (ref eq))
     (local $len i32)
     (local.set $len (call $int (local.get $size)))
@@ -1469,7 +1842,8 @@
 
   (data $create_floatarray "Float.Array.create")
 
-  (func (export "caml_make_float_vect") (export "caml_floatarray_create")
+  (func (export "caml_array_create_float") (export "caml_make_float_vect")
+    (export "caml_floatarray_create")
     (param $size (ref eq)) (result (ref eq))
     (if (i32.gt_u (call $int (local.get $size)) (global.get $max_array_length))
       (then
@@ -1488,14 +1862,16 @@
       (local.get $r) (i32.const 0) (local.get $len))
     (local.get $r))
 
-  (func (export "caml_array_sub") (param $arr (ref eq)) (param $pos (ref eq))
+  (func (export "caml_array_sub") (export "caml_floatarray_sub")
+    (param $arr (ref eq)) (param $pos (ref eq))
     (param $len (ref eq)) (result (ref eq))
     (return_call $array_sub (local.get $arr) (call $int (local.get $pos))
       (call $int (local.get $len))))
 
   (data $array_concat "Array.concat")
 
-  (func $caml_array_concat (export "caml_array_concat") (param $arrays (ref eq))
+  (func $caml_array_concat (export "caml_array_concat")
+    (export "caml_floatarray_concat") (param $arrays (ref eq))
     (result (ref eq))
     (local $l (ref eq)) (local $arr (ref eq)) (local $r (ref eq))
     (local $len i32) (local $float i32) (local $size i32)
@@ -1534,7 +1910,8 @@
           (br $next))))
     (local.get $r))
 
-  (func (export "caml_array_append") (param $a (ref eq)) (param $b (ref eq))
+  (func (export "caml_array_append") (export "caml_floatarray_append")
+    (param $a (ref eq)) (param $b (ref eq))
     (result (ref eq))
     (return_call $caml_array_concat
       (call $pair (local.get $a)
@@ -1562,6 +1939,24 @@
     (array.fill $Gen_block (ref.cast (ref $Gen_block) (local.get $arr))
       (i32.add (call $int (local.get $pos)) (call $first (local.get $arr)))
       (local.get $v) (call $int (local.get $len)))
+    (global.get $unit))
+
+  (func (export "caml_floatarray_make_unboxed") (param $size i32) (param $v f64)
+    (result (ref eq))
+    (if (i32.eqz (local.get $size))
+      (then (return_call $new_array (i32.const 1) (i32.const 0))))
+    (if (i32.gt_u (local.get $size) (global.get $max_array_length))
+      (then
+        (return_call $caml_invalid_argument
+          (array.new_data $String $make_array (i32.const 0) (i32.const 10)))))
+    (array.new $FloatArray (local.get $v) (local.get $size)))
+
+  (func (export "caml_floatarray_fill_unboxed") (param $arr (ref eq))
+    (param $pos i32) (param $len i32) (param $v f64) (result (ref eq))
+    (if (local.get $len)
+      (then
+        (array.fill $FloatArray (ref.cast (ref $FloatArray) (local.get $arr))
+          (local.get $pos) (local.get $v) (local.get $len))))
     (global.get $unit))
 
   (func (export "caml_floatarray_get") (param $arr (ref eq)) (param $i (ref eq))
@@ -1735,6 +2130,13 @@
       (call $add (global.get $closed) (local.get $channel)))
     (global.get $unit))
 
+  (func (export "caml_ml_is_binary_mode") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 1)))
+
+  (func (export "caml_ml_output_bigarray")
+    (param (ref eq) (ref eq) (ref eq) (ref eq)) (result (ref eq))
+    (return_call $no_bigarray))
+
   (func (export "caml_ml_is_buffered") (param $channel (ref eq))
     (result (ref eq))
     (ref.i31
@@ -1801,12 +2203,30 @@
     (call $js_exit (call $int (local.get $code)))
     (unreachable))
 
+  (func $getenv (param $name (ref eq)) (result i32)
+    (return_call $js_getenv (call $string_to_memory (local.get $name))))
+
   (func (export "caml_sys_getenv") (param $name (ref eq)) (result (ref eq))
     (local $len i32)
-    (local.set $len (call $js_getenv (call $string_to_memory (local.get $name))))
+    (local.set $len (call $getenv (local.get $name)))
     (if (i32.lt_s (local.get $len) (i32.const 0))
       (then (return_call $caml_raise_not_found)))
     (return_call $of_memory (local.get $len)))
+
+  (func (export "caml_sys_getenv_opt") (param $name (ref eq))
+    (result (ref eq))
+    (local $len i32)
+    (local.set $len (call $getenv (local.get $name)))
+    (if (i32.lt_s (local.get $len) (i32.const 0))
+      (then (return (ref.i31 (i32.const 0)))))
+    (array.new_fixed $Gen_block 2 (ref.i31 (i32.const 0))
+      (call $of_memory (local.get $len))))
+
+  (func (export "caml_sys_proc_self_exe") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 0)))
+
+  (func (export "caml_sys_io_buffer_size") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 65536)))
 
   (func (export "caml_sys_argv") (param (ref eq)) (result (ref eq))
     (local $args (ref $Array)) (local $i i32) (local $len i32)
@@ -1838,6 +2258,9 @@
 
   (func (export "caml_runtime_variant") (export "caml_runtime_parameters")
     (param (ref eq)) (result (ref eq))
+    (array.new_fixed $String 0))
+
+  (func (export "caml_sys_temp_dir_name") (param (ref eq)) (result (ref eq))
     (array.new_fixed $String 0))
 
   (func (export "caml_sys_time_unboxed") (param (ref eq)) (result f64)
@@ -1888,9 +2311,269 @@
     (result (ref eq))
     (global.get $unit))
 
+  ;; =======
+  ;; Domains
+  ;; =======
+
+  (data $no_spawn "Domain.spawn not supported in Wasm")
+
+  (func (export "caml_domain_spawn") (param (ref eq) (ref eq)) (result (ref eq))
+    (return_call $caml_failwith
+      (array.new_data $String $no_spawn (i32.const 0) (i32.const 34))))
+
+  (func (export "caml_ml_domain_id") (export "caml_ml_domain_index")
+    (export "caml_ml_domain_cpu_relax") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 0)))
+
+  (func (export "caml_domain_count") (export "caml_recommended_domain_count")
+    (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 1)))
+
+  (func (export "caml_domain_dls_set") (param $state (ref eq))
+    (result (ref eq))
+    (call $dls_set (local.get $state))
+    (global.get $unit))
+
+  (func (export "caml_domain_dls_compare_and_set") (param $old (ref eq))
+    (param $new (ref eq)) (result (ref eq))
+    (if
+      (i32.eqz (ref.eq (call $dls_get (global.get $unit)) (local.get $old)))
+      (then (return (ref.i31 (i32.const 0)))))
+    (call $dls_set (local.get $new))
+    (ref.i31 (i32.const 1)))
+
+  (global $last_sync (mut i32) (i32.const 0))
+
+  (func (export "caml_ml_mutex_new") (export "caml_ml_condition_new")
+    (param (ref eq)) (result (ref eq))
+    (global.set $last_sync (i32.add (global.get $last_sync) (i32.const 1)))
+    (struct.new $Sync (global.get $last_sync) (i32.const 0)))
+
+  (data $mutex_lock "Mutex.lock: Resource deadlock avoided")
+  (data $mutex_unlock "Mutex.unlock: Operation not permitted")
+  (data $condition_wait "Condition.wait: Resource deadlock avoided")
+
+  (func (export "caml_ml_mutex_lock") (param $mutex (ref eq)) (result (ref eq))
+    (if (struct.get $Sync $locked (ref.cast (ref $Sync) (local.get $mutex)))
+      (then
+        (return_call $caml_raise_sys_error
+          (array.new_data $String $mutex_lock (i32.const 0) (i32.const 37)))))
+    (struct.set $Sync $locked (ref.cast (ref $Sync) (local.get $mutex))
+      (i32.const 1))
+    (global.get $unit))
+
+  (func (export "caml_ml_mutex_try_lock") (param $mutex (ref eq))
+    (result (ref eq))
+    (if (struct.get $Sync $locked (ref.cast (ref $Sync) (local.get $mutex)))
+      (then (return (ref.i31 (i32.const 0)))))
+    (struct.set $Sync $locked (ref.cast (ref $Sync) (local.get $mutex))
+      (i32.const 1))
+    (ref.i31 (i32.const 1)))
+
+  (func (export "caml_ml_mutex_unlock") (param $mutex (ref eq))
+    (result (ref eq))
+    (if (i32.eqz (struct.get $Sync $locked (ref.cast (ref $Sync) (local.get $mutex))))
+      (then
+        (return_call $caml_raise_sys_error
+          (array.new_data $String $mutex_unlock (i32.const 0) (i32.const 37)))))
+    (struct.set $Sync $locked (ref.cast (ref $Sync) (local.get $mutex))
+      (i32.const 0))
+    (global.get $unit))
+
+  ;; Nobody else can signal it
+  (func (export "caml_ml_condition_wait") (param (ref eq) (ref eq))
+    (result (ref eq))
+    (return_call $caml_raise_sys_error
+          (array.new_data $String $condition_wait (i32.const 0) (i32.const 41))))
+
+  (func (export "caml_ml_condition_signal")
+    (export "caml_ml_condition_broadcast") (param (ref eq)) (result (ref eq))
+    (global.get $unit))
+
+  (func (export "caml_atomic_make_contended") (param $v (ref eq))
+    (result (ref eq))
+    (array.new_fixed $Gen_block 2 (ref.i31 (i32.const 0)) (local.get $v)))
+
+  (func (export "caml_atomic_exchange_field") (param $block (ref eq))
+    (param $i (ref eq)) (param $v (ref eq)) (result (ref eq))
+    (local $old (ref eq))
+    (local.set $old
+      (call $field (local.get $block) (call $int (local.get $i))))
+    (call $set_field (local.get $block) (call $int (local.get $i))
+      (local.get $v))
+    (local.get $old))
+
+  (func (export "caml_atomic_cas_field") (param $block (ref eq))
+    (param $i (ref eq)) (param $old (ref eq)) (param $new (ref eq))
+    (result (ref eq))
+    (if
+      (i32.eqz
+        (ref.eq (call $field (local.get $block) (call $int (local.get $i)))
+          (local.get $old)))
+      (then (return (ref.i31 (i32.const 0)))))
+    (call $set_field (local.get $block) (call $int (local.get $i))
+      (local.get $new))
+    (ref.i31 (i32.const 1)))
+
+  (func (export "caml_atomic_fetch_add_field") (param $block (ref eq))
+    (param $i (ref eq)) (param $n (ref eq)) (result (ref eq))
+    (local $old i32)
+    (local.set $old
+      (call $int_field (local.get $block) (call $int (local.get $i))))
+    (call $set_int_field (local.get $block) (call $int (local.get $i))
+      (i32.add (local.get $old) (call $int (local.get $n))))
+    (ref.i31 (local.get $old)))
+
+  ;; The runtime only has fibers for the main stack
+  (func (export "caml_continuation_use_noexc") (param (ref eq))
+    (result (ref eq))
+    (global.get $unit))
+
+  (func (export "caml_get_continuation_callstack") (param (ref eq) (ref eq))
+    (result (ref eq))
+    (return_call $no_effects (global.get $unit)))
+
+  (func (export "caml_alloc_stack") (param (ref eq) (ref eq) (ref eq))
+    (result (ref eq))
+    (return_call $no_effects (global.get $unit)))
+
+  (func (export "caml_continuation_use_and_update_handler_noexc")
+    (param (ref eq) (ref eq) (ref eq) (ref eq)) (result (ref eq))
+    (global.get $unit))
+
+  ;; =========
+  ;; Bigarrays
+  ;; =========
+
+  ;; Only one-dimensional int64 arrays with the C layout, for Random
+  (func (export "caml_ba_create") (param $kind (ref eq)) (param $layout (ref eq))
+    (param $dims (ref eq)) (result (ref eq))
+    (if
+      (i32.or
+        (i32.ne (call $int (local.get $kind)) (i32.const 7))
+        (i32.or
+          (call $int (local.get $layout))
+          (i32.ne (call $size (local.get $dims)) (i32.const 1))))
+      (then (return_call $no_bigarray)))
+    (if
+      (i32.gt_u (call $int (call $element (local.get $dims) (i32.const 0)))
+        (global.get $max_array_length))
+      (then
+        (return_call $caml_invalid_argument
+          (array.new_data $String $negative_dim (i32.const 0)
+            (i32.const 35)))))
+    (array.new_default $Int64s
+      (call $int (call $element (local.get $dims) (i32.const 0)))))
+
+  (data $negative_dim "Bigarray.create: negative dimension")
+  (data $blit_dim "Bigarray.blit: dimension mismatch")
+
+  (func (export "caml_ba_int64_get") (param $a (ref eq)) (param $i (ref eq))
+    (result (ref eq))
+    (local $b (ref $Int64s))
+    (local.set $b (ref.cast (ref $Int64s) (local.get $a)))
+    (if (i32.ge_u (call $int (local.get $i)) (array.len (local.get $b)))
+      (then (return_call $caml_array_bound_error)))
+    (struct.new $Int64
+      (array.get $Int64s (local.get $b) (call $int (local.get $i)))))
+
+  (func (export "caml_ba_int64_set") (param $a (ref eq)) (param $i (ref eq))
+    (param $v (ref eq)) (result (ref eq))
+    (local $b (ref $Int64s))
+    (local.set $b (ref.cast (ref $Int64s) (local.get $a)))
+    (if (i32.ge_u (call $int (local.get $i)) (array.len (local.get $b)))
+      (then (return_call $caml_array_bound_error)))
+    (array.set $Int64s (local.get $b) (call $int (local.get $i))
+      (struct.get $Int64 0 (ref.cast (ref $Int64) (local.get $v))))
+    (global.get $unit))
+
+  (func (export "caml_ba_num_dims") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 1)))
+
+  (func (export "caml_ba_kind") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 7)))
+
+  (func (export "caml_ba_layout") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 0)))
+
+  (data $ba_dim "Bigarray.dim")
+
+  (func (export "caml_ba_dim") (param $a (ref eq)) (param $i (ref eq))
+    (result (ref eq))
+    (if (call $int (local.get $i))
+      (then
+        (return_call $caml_invalid_argument
+          (array.new_data $String $ba_dim (i32.const 0) (i32.const 12)))))
+    (ref.i31 (array.len (ref.cast (ref $Int64s) (local.get $a)))))
+
+  (func (export "caml_ba_fill") (param $a (ref eq)) (param $v (ref eq))
+    (result (ref eq))
+    (local $b (ref $Int64s))
+    (local.set $b (ref.cast (ref $Int64s) (local.get $a)))
+    (array.fill $Int64s (local.get $b) (i32.const 0)
+      (struct.get $Int64 0 (ref.cast (ref $Int64) (local.get $v)))
+      (array.len (local.get $b)))
+    (global.get $unit))
+
+  (func (export "caml_ba_blit") (param $src (ref eq)) (param $dst (ref eq))
+    (result (ref eq))
+    (local $s (ref $Int64s)) (local $d (ref $Int64s))
+    (local.set $s (ref.cast (ref $Int64s) (local.get $src)))
+    (local.set $d (ref.cast (ref $Int64s) (local.get $dst)))
+    (if (i32.ne (array.len (local.get $s)) (array.len (local.get $d)))
+      (then
+        (return_call $caml_invalid_argument
+          (array.new_data $String $blit_dim (i32.const 0)
+            (i32.const 33)))))
+    (array.copy $Int64s $Int64s (local.get $d) (i32.const 0)
+      (local.get $s) (i32.const 0) (array.len (local.get $s)))
+    (global.get $unit))
+
+  ;; ======
+  ;; Random
+  ;; ======
+
+  (func (export "caml_lxm_next_unboxed") (param $state (ref eq)) (result i64)
+    (local $st (ref $Int64s)) (local $z i64) (local $q0 i64) (local $q1 i64)
+    (local.set $st (ref.cast (ref $Int64s) (local.get $state)))
+    (local.set $q0 (array.get $Int64s (local.get $st) (i32.const 2)))
+    (local.set $q1 (array.get $Int64s (local.get $st) (i32.const 3)))
+    (local.set $z
+      (i64.add (array.get $Int64s (local.get $st) (i32.const 1))
+        (local.get $q0)))
+    (local.set $z
+      (i64.mul
+        (i64.xor (local.get $z) (i64.shr_u (local.get $z) (i64.const 32)))
+        (i64.const 0xdaba0b6eb09322e3)))
+    (local.set $z
+      (i64.mul
+        (i64.xor (local.get $z) (i64.shr_u (local.get $z) (i64.const 32)))
+        (i64.const 0xdaba0b6eb09322e3)))
+    (array.set $Int64s (local.get $st) (i32.const 1)
+      (i64.add
+        (i64.mul (array.get $Int64s (local.get $st) (i32.const 1))
+          (i64.const 0xd1342543de82ef95))
+        (array.get $Int64s (local.get $st) (i32.const 0))))
+    (local.set $q1 (i64.xor (local.get $q1) (local.get $q0)))
+    (array.set $Int64s (local.get $st) (i32.const 2)
+      (i64.xor
+        (i64.xor (i64.rotl (local.get $q0) (i64.const 24)) (local.get $q1))
+        (i64.shl (local.get $q1) (i64.const 16))))
+    (array.set $Int64s (local.get $st) (i32.const 3)
+      (i64.rotl (local.get $q1) (i64.const 37)))
+    (i64.xor (local.get $z) (i64.shr_u (local.get $z) (i64.const 32))))
+
   ;; ==
   ;; GC
   ;; ==
+
+  (func (export "caml_ml_gc_ramp_up") (param $f (ref eq)) (result (ref eq))
+    (local $v (ref eq)) (local $raised i32)
+    (local.set $raised
+      (local.set $v (call $callback (local.get $f) (global.get $unit))))
+    (if (local.get $raised) (then (return_call $caml_raise (local.get $v))))
+    (array.new_fixed $Gen_block 3
+      (ref.i31 (i32.const 0)) (local.get $v) (ref.i31 (i32.const 0))))
 
   (func (export "caml_gc_minor") (export "caml_gc_major")
     (export "caml_gc_full_major") (export "caml_gc_compaction")
@@ -1898,10 +2581,15 @@
     (export "caml_get_minor_free") (export "caml_get_major_bucket")
     (export "caml_get_major_credit") (export "caml_gc_huge_fallback_count")
     (export "caml_eventlog_pause") (export "caml_eventlog_resume")
-    (export "caml_final_release") (export "caml_ml_debug_info_status")
+    (export "caml_ml_gc_ramp_down") (export "caml_final_release")
+    (export "caml_ml_debug_info_status")
     (export "caml_sys_const_naked_pointers_checked")
     (param (ref eq)) (result (ref eq))
     (global.get $unit))
+
+  (func (export "caml_memprof_is_sampling") (export "caml_sys_isatty")
+    (export "caml_gc_tweak_list_active") (param (ref eq)) (result (ref eq))
+    (ref.i31 (i32.const 0)))
 
   (func (export "caml_gc_minor_words_unboxed") (param (ref eq)) (result f64)
     (f64.const 0))
@@ -1959,6 +2647,13 @@
     (return_call $short (call $field (local.get $tables) (local.get $table))
       (local.get $n)))
 
+  ;; Tables 5 to 8 of a lexer have unsigned entries
+  (func $lookup_code (param $tables (ref eq)) (param $table i32) (param $n i32)
+    (result i32)
+    (i32.and
+      (call $lookup (local.get $tables) (local.get $table) (local.get $n))
+      (i32.const 0xffff)))
+
   (func $run_code (param $code (ref eq)) (param $pc i32) (param $mem (ref eq))
     (param $pos i32)
     (local $s (ref $String)) (local $dst i32) (local $src i32)
@@ -2001,7 +2696,7 @@
           (if (local.get $with_mem)
             (then
               (call $run_code (call $field (local.get $tables) (i32.const 10))
-                (call $lookup (local.get $tables) (i32.const 5)
+                (call $lookup_code (local.get $tables) (i32.const 5)
                   (local.get $state))
                 (call $field (local.get $lexbuf) (i32.const 9))
                 (i32.const -1))))
@@ -2013,7 +2708,7 @@
           (if (local.get $with_mem)
             (then
               (call $run_code (call $field (local.get $tables) (i32.const 10))
-                (call $lookup (local.get $tables) (i32.const 6)
+                (call $lookup_code (local.get $tables) (i32.const 6)
                   (local.get $state))
                 (call $field (local.get $lexbuf) (i32.const 9))
                 (i32.const -1))))
@@ -2067,7 +2762,7 @@
       (if (local.get $with_mem)
         (then
           (local.set $base
-            (call $lookup (local.get $tables) (i32.const 5)
+            (call $lookup_code (local.get $tables) (i32.const 5)
               (local.get $previous)))
           (if
             (i32.eq
@@ -2076,11 +2771,11 @@
               (local.get $previous))
             (then
               (local.set $pc
-                (call $lookup (local.get $tables) (i32.const 8)
+                (call $lookup_code (local.get $tables) (i32.const 8)
                   (i32.add (local.get $base) (local.get $c)))))
             (else
               (local.set $pc
-                (call $lookup (local.get $tables) (i32.const 7)
+                (call $lookup_code (local.get $tables) (i32.const 7)
                   (local.get $previous)))))
           (if (i32.gt_s (local.get $pc) (i32.const 0))
             (then

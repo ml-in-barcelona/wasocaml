@@ -12,9 +12,6 @@
 /*                                                                        */
 /**************************************************************************/
 
-/* Need at least Windows Vista for WC_ERR_INVALID_CHARS */
-#define _WIN32_WINNT 0x600
-#define WINVER 0x600
 #include <windows.h>
 
 /* See corresponding values in runtime/win32.c */
@@ -22,8 +19,8 @@ static int windows_unicode_enabled = WINDOWS_UNICODE;
 static int windows_unicode_strict = 1;
 
 /* Adapted from runtime/win32.c */
-int win_wide_char_to_multi_byte(const wchar_t *s, int slen,
-                                char *out, int outlen)
+int caml_win32_wide_char_to_multi_byte(const wchar_t *s, int slen,
+                                       char *out, int outlen)
 {
   int retcode;
 
@@ -50,10 +47,10 @@ char* caml_stat_strdup_of_utf16(const wchar_t *s)
   char *out = NULL;
   int retcode;
 
-  retcode = win_wide_char_to_multi_byte(s, -1, NULL, 0);
+  retcode = caml_win32_wide_char_to_multi_byte(s, -1, NULL, 0);
   if (retcode >= 0) {
     out = (char *)malloc(retcode);
-    win_wide_char_to_multi_byte(s, -1, out, retcode);
+    caml_win32_wide_char_to_multi_byte(s, -1, out, retcode);
   }
 
   return out;

@@ -25,12 +25,14 @@
 # Other environment variables that are honored:
 #   OCAML_CONFIGURE_OPTIONS   additional options for configure
 #   OCAML_JOBS                number of jobs to run in parallel (make -j)
+#   OCAML_4_ONLY              build only OCaml 4.x, not OCaml 5
 
 # Command-line arguments:
 # -conf configure-option  add configure-option to configure cmd line
 # -patch1 file-name       apply patch with -p1
 # -no-native              do not build "opt" and "opt.opt"
 # -jNN                    pass "-jNN" option to make for parallel builds
+# -with-bootstrap         perform a bootstrap
 
 error () {
   echo "$1" >&2
@@ -56,6 +58,22 @@ kill_task()
 quote1 () {
   printf "'%s'" "`printf %s "$1" | sed -e "s/'/'\\\\\\\\''/g"`";
 }
+
+#########################################################################
+# Log our parameters and environment variables
+echo "tools/ci/inria/main:"
+echo "arguments: $*"
+echo "OCAML_CONFIGURE_OPTIONS=$OCAML_CONFIGURE_OPTIONS"
+echo "OCAML_JOBS=$OCAML_JOBS"
+echo "OCAML_4_ONLY=$OCAML_4_ONLY"
+
+#########################################################################
+# Stop now if the platform doesn't support OCaml 5
+case "$OCAML_4_ONLY" in
+  true) echo "This machine/OS does not support OCaml 5. Stopping now."
+        exit 0
+        ;;
+esac
 
 #########################################################################
 # Display environment information
@@ -107,7 +125,7 @@ esac
 
 # be considerate towards other potential users of the test machine
 case "${OCAML_ARCH}" in
-  bsd|linux) renice 10 $$ ;;
+  linux) renice 10 $$ ;;
 esac
 
 # be verbose and stop on error
@@ -138,13 +156,21 @@ conffile=Makefile.config
 make=make
 instdir="$HOME/ocaml-tmp-install"
 confoptions="--enable-ocamltest --enable-dependency-generation \
-${OCAML_CONFIGURE_OPTIONS}"
+--enable-codegen-invariants ${OCAML_CONFIGURE_OPTIONS}"
 make_native=true
 cleanup=false
 check_make_alldepend=false
 jobs=''
 bootstrap=false
-init_submodule=false
+init_submodule_flexdll=false
+
+memory_model_tests="tests/memory-model/forbidden.ml \
+tests/memory-model/publish.ml"
+
+# Until https://github.com/ocaml/ocaml/issues/14348 is resolved
+# As it happens, the Cygwin worker has a C++ compiler, so it doesn't matter
+# that it runs it.
+export OCAMLTEST_SKIP_TESTS="tests/lib-unix/unix-sockaddr/sockaddr_cxx.ml"
 
 case "${OCAML_ARCH}" in
   bsd|solaris)
@@ -159,10 +185,12 @@ case "${OCAML_ARCH}" in
   cygwin)
     cleanup=true
     check_make_alldepend=true
+    export OCAMLTEST_SKIP_TESTS="$memory_model_tests"
   ;;
   cygwin64)
     cleanup=true
     check_make_alldepend=true
+    export OCAMLTEST_SKIP_TESTS="$memory_model_tests"
   ;;
   mingw)
     build='--build=i686-pc-cygwin'
@@ -170,6 +198,7 @@ case "${OCAML_ARCH}" in
     instdir='C:/ocamlmgw'
     cleanup=true
     check_make_alldepend=true
+    init_submodule_flexdll=true
   ;;
   mingw64)
     build='--build=x86_64-pc-cygwin'
@@ -177,18 +206,21 @@ case "${OCAML_ARCH}" in
     instdir='C:/ocamlmgw64'
     cleanup=true
     check_make_alldepend=true
+    init_submodule_flexdll=true
   ;;
   msvc)
     build='--build=i686-pc-cygwin'
     host='--host=i686-pc-windows'
     instdir='C:/ocamlms'
     cleanup=true
+    init_submodule_flexdll=true
   ;;
   msvc64)
     build='--build=x86_64-pc-cygwin'
     host='--host=x86_64-pc-windows'
     instdir='C:/ocamlms64'
     cleanup=true
+    init_submodule_flexdll=true
   ;;
   *) arch_error;;
 esac
@@ -214,10 +246,12 @@ fi
 pwd
 cd "$jenkinsdir"
 
-if $init_submodule; then
+if $init_submodule_flexdll; then
   git submodule update --init flexdll
 elif [ -f flexdll/Makefile ]; then
-  git submodule deinit --force flexdll
+  if grep -Fq flexdll .gitmodules; then
+    git submodule deinit --force flexdll
+  fi
 fi
 
 #########################################################################
@@ -243,37 +277,71 @@ export LC_ALL=C
 
 git clean -q -f -d -x
 
-if $flambda; then
-  confoptions="$confoptions --enable-flambda --enable-flambda-invariants \
---disable-naked-pointers"
+if test "$flambda" = "true"; then
+  confoptions="$confoptions --enable-flambda --enable-flambda-invariants"
 fi
 
-eval ./configure "$CCOMP" $build $host --prefix='$instdir' $confoptions
+case $NODE_NAME in
+  *-32|ocaml-ppc-64-be)
+    # Native compilation not supported
+    ;;
+  *)
+    # Include ocamlnat (for the in-prefix tests) unless explicitly disabled:
+    # a later --disable-native-toplevel will take precedence if present.
+    confoptions="--enable-native-toplevel $confoptions";;
+esac
 
-if $bootstrap; then
-  $make $jobs --warn-undefined-variables core
-  $make $jobs --warn-undefined-variables coreboot
-  if $make_native; then
-    $make $jobs --warn-undefined-variables opt.opt
-  else
-    $make $jobs --warn-undefined-variables all
+main_build() {
+  eval ./configure "$CCOMP" $build $host --prefix='$instdir' $confoptions
+
+  grep -q '^NATIVE_COMPILER=false' Makefile.config && make_native=false
+
+  if test "$flambda" = "true" && test "$make_native" = "false"; then
+    echo "No need to test flambda in a bytecode-only system; skipping the test."
+    exit 0
   fi
-else
-  $make $jobs --warn-undefined-variables
-fi
 
+  if $bootstrap; then
+    $make $jobs --warn-undefined-variables core
+    $make $jobs --warn-undefined-variables bootstrap
+    if $make_native; then
+      $make $jobs --warn-undefined-variables opt.opt
+    fi
+  else
+    $make $jobs --warn-undefined-variables
+  fi
 
-if $make_native && $check_make_alldepend; then
-  $make --warn-undefined-variables alldepend
-fi
+  if $make_native && $check_make_alldepend; then
+    $make --warn-undefined-variables alldepend
+  fi
 
-$make --warn-undefined-variables install
-rm -rf "$instdir"
+  $make --warn-undefined-variables install
+  case $confoptions in
+    *--disable-unix-lib*) ;;         # test-in-prefix needs Unix lib
+    *--enable-tsan*) ;;              # tsan currently breaks test-in-prefix
+                                     # (see #14280)
+    *)
+      if ! $make -f Makefile.test -C testsuite/in_prefix test-in-prefix; then
+        # Ensure the worker is cleaned up
+        rm -rf "$instdir"
+        exit 1
+      fi
+      ;;
+  esac
+  rm -rf "$instdir"
+}
+
+# PATH, but without any homebrew additions (tests vanilla macOS in the build,
+# while still allowing full utilities later in the testsuite)
+CLEAN_PATH=$(echo "$PATH" | tr ':' '\n' | grep -vF '/homebrew/' | paste -sd: -)
+
+PATH="$CLEAN_PATH" main_build
 
 cd testsuite
 if test -n "$jobs" && test -x /usr/bin/parallel
-then PARALLEL="$jobs $PARALLEL" $make --warn-undefined-variables parallel
-else $make --warn-undefined-variables all
+then PARALLEL="$jobs $PARALLEL" $make --warn-undefined-variables \
+                                      SHOW_TIMINGS=1 parallel
+else $make --warn-undefined-variables SHOW_TIMINGS=1 all
 fi
 
 if $bootstrap; then

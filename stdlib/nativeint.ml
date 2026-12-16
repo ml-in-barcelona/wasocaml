@@ -52,7 +52,7 @@ let lognot n = logxor n (-1n)
 let unsigned_to_int =
   let max_int = of_int Stdlib.max_int in
   fun n ->
-    if compare zero n <= 0 && compare n max_int <= 0 then
+    if n >= 0n && n <= max_int then
       Some (to_int n)
     else
       None
@@ -63,7 +63,6 @@ let to_string n = format "%d" n
 external of_string: string -> nativeint = "caml_nativeint_of_string"
 
 let of_string_opt s =
-  (* TODO: expose a non-raising primitive directly. *)
   try Some (of_string s)
   with Failure _ -> None
 
@@ -75,19 +74,76 @@ let equal (x: t) (y: t) = compare x y = 0
 let unsigned_compare n m =
   compare (sub n min_int) (sub m min_int)
 
+let unsigned_lt n m =
+  sub n min_int < sub m min_int
+
 let min x y : t = if x <= y then x else y
 let max x y : t = if x >= y then x else y
 
-(* Unsigned division from signed division of the same
-   bitness. See Warren Jr., Henry S. (2013). Hacker's Delight (2 ed.), Sec 9-3.
+(* Unsigned division from signed division of the same bitness.
+   See Warren Jr., Henry S. (2013). Hacker's Delight (2 ed.), Sec 9-3.
 *)
 let unsigned_div n d =
   if d < zero then
-    if unsigned_compare n d < 0 then zero else one
+    if unsigned_lt n d then zero else one
   else
     let q = shift_left (div (shift_right_logical n 1) d) 1 in
     let r = sub n (mul q d) in
-    if unsigned_compare r d >= 0 then succ q else q
+    if unsigned_lt r d then q else succ q
 
 let unsigned_rem n d =
   sub n (mul (unsigned_div n d) d)
+
+(* Floor division, ceil division *)
+
+let fdiv n d =
+  let q = div n d in
+  if logxor n d >= 0n (* n and d have same sign *) || n = mul q d
+  then q else pred q
+
+let cdiv n d =
+  let q = div n d in
+  if logxor n d < 0n (* n and d have different signs *) || n = mul q d
+  then q else succ q
+
+(* Euclidean division and remainder *)
+
+let erem n d =
+  let r = rem n d in
+  if r >= 0n then r else if d >= 0n then add r d else sub r d
+
+let ediv n d =
+  let q = div n d in
+  let r = sub n (mul q d) in
+  if r >= 0n then q else if d >= 0n then pred q else succ q
+
+(* Bit counting functions *)
+
+let leading_zeros =
+  if size = 64
+  then fun x -> Int64.(leading_zeros (of_nativeint x))
+  else fun x -> Int32.(leading_zeros (to_int32 x))
+
+let unsigned_bitsize x =
+  size - leading_zeros x
+
+let leading_sign_bits x =
+  if x >= 0n then leading_zeros x - 1 else leading_zeros (lognot x) - 1
+
+let signed_bitsize x =
+  size - leading_sign_bits x
+
+let trailing_zeros =
+  if size = 64
+  then fun x -> Int64.(trailing_zeros (of_nativeint x))
+  else fun x -> Int32.(trailing_zeros (to_int32 x))
+
+let popcount =
+  if size = 64
+  then fun x -> Int64.(popcount (of_nativeint x))
+  else fun x -> Int32.(popcount (to_int32 x))
+
+external seeded_hash_param :
+  int -> int -> int -> 'a -> int = "caml_hash" [@@noalloc]
+let seeded_hash seed x = seeded_hash_param 10 100 seed x
+let hash x = seeded_hash_param 10 100 0 x

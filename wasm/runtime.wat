@@ -118,7 +118,7 @@
       (array.new_fixed $Gen_block 3
         (ref.i31 (i32.const 0)) (local.get $exn) (local.get $arg))))
 
-  (func (export "caml_failwith") (param $msg (ref eq)) (result (ref eq))
+  (func $caml_failwith (export "caml_failwith") (param $msg (ref eq)) (result (ref eq))
     (return_call $raise_with_arg (global.get $Failure) (local.get $msg)))
 
   (func $caml_invalid_argument (export "caml_invalid_argument")
@@ -229,7 +229,7 @@
           (br $next))))
     (call $concat (local.get $s) (call $char (i32.const 41))))
 
-  (func $callback (param $f (ref eq)) (param $arg (ref eq)) (result i32 (ref eq))
+  (func $callback (export "callback") (param $f (ref eq)) (param $arg (ref eq)) (result i32 (ref eq))
     (local $env (ref $Env))
     (local.set $env (ref.cast (ref $Env) (local.get $f)))
     (call_ref $Func_1 (local.get $arg) (local.get $env)
@@ -266,6 +266,24 @@
               (local.get $msg))
             (call $char (i32.const 10))))))
     (return_call $caml_sys_exit (ref.i31 (i32.const 2))))
+
+  (data $no_effects "effects not supported in Wasm")
+
+  (func (export "no_effects") (param (ref eq)) (result (ref eq))
+    (return_call $caml_failwith
+      (array.new_data $String $no_effects (i32.const 0) (i32.const 29))))
+
+  ;; ====================
+  ;; Domain-local storage
+  ;; ====================
+
+  (global $dls (mut (ref eq)) (ref.i31 (i32.const 0)))
+
+  (func (export "dls_get") (param (ref eq)) (result (ref eq))
+    (global.get $dls))
+
+  (func (export "dls_set") (param $state (ref eq))
+    (global.set $dls (local.get $state)))
 
   ;; ===========
   ;; Comparisons

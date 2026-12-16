@@ -142,21 +142,15 @@ val is_empty : 'a t -> bool
 val uncons : 'a t -> ('a * 'a t) option
 (** If [xs] is empty, then [uncons xs] is [None].
 
-    If [xs] is nonempty, then [uncons xs] is
-    [Some (head xs, tail xs)],
-    that is, a pair of the head and tail of the sequence [xs].
-
-    This equivalence holds if [xs] is persistent.
-    If [xs] is ephemeral, then [uncons] must be preferred
-    over separate calls to [head] and [tail],
-    which would cause [xs] to be queried twice.
+    If [xs] is nonempty, then [uncons xs] is [Some (x, ys)] where [x] is the
+    head of the sequence and [ys] its tail.
 
     @since 4.14 *)
 
 val length : 'a t -> int
 (** [length xs] is the length of the sequence [xs].
 
-    The sequence [xs] must be finite.
+    Does not terminate if [xs] is infinite.
 
     @since 4.14 *)
 
@@ -167,7 +161,7 @@ val iter : ('a -> unit) -> 'a t -> unit
 
     It terminates only if the sequence [xs] is finite. *)
 
-val fold_left : ('a -> 'b -> 'a) -> 'a -> 'b t -> 'a
+val fold_left : ('acc -> 'a -> 'acc) -> 'acc -> 'a t -> 'acc
 (** [fold_left f _ xs] invokes [f _ x] successively
     for every element [x] of the sequence [xs],
     from left to right.
@@ -187,7 +181,7 @@ val iteri : (int -> 'a -> unit) -> 'a t -> unit
 
     @since 4.14 *)
 
-val fold_lefti : ('b -> int -> 'a -> 'b) -> 'b -> 'a t -> 'b
+val fold_lefti : ('acc -> int -> 'a -> 'acc) -> 'acc -> 'a t -> 'acc
 (** [fold_lefti f _ xs] invokes [f _ i x] successively
     for every element [x] located at index [i] of the sequence [xs].
 
@@ -204,15 +198,15 @@ val for_all : ('a -> bool) -> 'a t -> bool
 (** [for_all p xs] determines whether all elements [x] of the sequence [xs]
     satisfy [p x].
 
-    The sequence [xs] must be finite.
+    May not terminate if [xs] is infinite.
 
     @since 4.14 *)
 
 val exists : ('a -> bool) -> 'a t -> bool
-(** [exists xs p] determines whether at least one element [x]
+(** [exists p xs] determines whether at least one element [x]
     of the sequence [xs] satisfies [p x].
 
-    The sequence [xs] must be finite.
+    May not terminate if [xs] is infinite.
 
     @since 4.14 *)
 
@@ -222,9 +216,20 @@ val find : ('a -> bool) -> 'a t -> 'a option
 
     It returns [None] if there is no such element.
 
-    The sequence [xs] must be finite.
+    May not terminate if [xs] is infinite.
 
     @since 4.14 *)
+
+val find_index : ('a -> bool) -> 'a t -> int option
+(** [find_index p xs] returns [Some i], where [i] is the index of the first
+    element of the sequence [xs] that satisfies [p x], if there is such an
+    element.
+
+    It returns [None] if there is no such element.
+
+    May not terminate if [xs] is infinite.
+
+    @since 5.1 *)
 
 val find_map : ('a -> 'b option) -> 'a t -> 'b option
 (** [find_map f xs] returns [Some y], where [x] is the first element of the
@@ -233,9 +238,18 @@ val find_map : ('a -> 'b option) -> 'a t -> 'b option
 
     It returns [None] if there is no such element.
 
-    The sequence [xs] must be finite.
+    May not terminate if [xs] is infinite.
 
     @since 4.14 *)
+
+val find_mapi : (int -> 'a -> 'b option) -> 'a t -> 'b option
+(** Same as [find_map], but the predicate is applied to the index of
+   the element as first argument (counting from 0), and the element
+   itself as second argument.
+
+   May not terminate if [xs] is infinite.
+
+   @since 5.1 *)
 
 val iter2 : ('a -> 'b -> unit) -> 'a t -> 'b t -> unit
 (** [iter2 f xs ys] invokes [f x y] successively for every pair [(x, y)] of
@@ -253,7 +267,7 @@ val iter2 : ('a -> 'b -> unit) -> 'a t -> 'b t -> unit
 
     @since 4.14 *)
 
-val fold_left2 : ('a -> 'b -> 'c -> 'a) -> 'a -> 'b t -> 'c t -> 'a
+val fold_left2 : ('acc -> 'a -> 'b -> 'acc) -> 'acc -> 'a t -> 'b t -> 'acc
 (** [fold_left2 f _ xs ys] invokes [f _ x y] successively
     for every pair [(x, y)] of elements drawn synchronously
     from the sequences [xs] and [ys].
@@ -284,7 +298,7 @@ val for_all2 : ('a -> 'b -> bool) -> 'a t -> 'b t -> bool
     [for_all2] and [equal] differ: [equal eq xs ys] can
     be true only if [xs] and [ys] have the same length.
 
-    At least one of the sequences [xs] and [ys] must be finite.
+    May not terminate if both of the sequences [xs] and [ys] are infinite.
 
     [for_all2 p xs ys] is equivalent to [for_all (fun b -> b) (map2 p xs ys)].
 
@@ -298,7 +312,7 @@ val exists2 : ('a -> 'b -> bool) -> 'a t -> 'b t -> bool
     iteration must stop as soon as one sequence is exhausted;
     the excess elements in the other sequence are ignored.
 
-    At least one of the sequences [xs] and [ys] must be finite.
+    May not terminate if both of the sequences [xs] and [ys] are infinite.
 
     [exists2 p xs ys] is equivalent to [exists (fun b -> b) (map2 p xs ys)].
 
@@ -309,7 +323,7 @@ val equal : ('a -> 'b -> bool) -> 'a t -> 'b t -> bool
     [equal eq xs ys] determines whether the sequences [xs] and [ys]
     are pointwise equal.
 
-    At least one of the sequences [xs] and [ys] must be finite.
+    May not terminate if both of the sequences [xs] and [ys] are infinite.
 
     @since 4.14 *)
 
@@ -320,7 +334,7 @@ val compare : ('a -> 'b -> int) -> 'a t -> 'b t -> int
 
     For more details on comparison functions, see {!Array.sort}.
 
-    At least one of the sequences [xs] and [ys] must be finite.
+    May not terminate if both of the sequences [xs] and [ys] are infinite.
 
     @since 4.14 *)
 
@@ -347,6 +361,11 @@ val cons : 'a -> 'a t -> 'a t
     [(fun () -> Cons(f(), xs))].
 
     @since 4.11 *)
+
+val singleton: 'a -> 'a t
+(** [singleton x] returns the one-element sequence containing only [x].
+
+    @since 5.4 *)
 
 val init : int -> (int -> 'a) -> 'a t
 (** [init n f] is the sequence [f 0; f 1; ...; f (n-1)].
@@ -415,6 +434,32 @@ val iterate : ('a -> 'a) -> 'a -> 'a t
 
     @since 4.14 *)
 
+val delay : (unit -> 'a t) -> 'a t
+(** [delay (fun () -> seq)] has the same elements as [seq], but the expression
+    [seq] is only evaluated when the first element is requested.
+
+   For example,
+   {[
+   let rec of_tree t =
+     match t with
+     | Leaf v -> Seq.return v
+     | Node(l, r) -> Seq.append (of_tree l) (of_tree r)
+   ]}
+   does not behave as expected, as it traverses its input tree strictly
+   even if the output sequence is not forced.
+
+   This function could instead be written as follows:
+   {[
+   let rec of_tree t =
+     Seq.delay @@ fun () ->
+     match t with
+     | Leaf v -> Seq.return v
+     | Node(l, r) -> Seq.append (of_tree l) (of_tree r)
+   ]}
+
+   @since 5.5
+*)
+
 (** {1 Transforming sequences} *)
 
 (** The functions in this section are lazy: that is, they return sequences
@@ -441,6 +486,14 @@ val filter : ('a -> bool) -> 'a t -> 'a t
 
     In other words, [filter p xs] is the sequence [xs],
     deprived of the elements [x] such that [p x] is false. *)
+
+val filteri : (int -> 'a -> bool) -> 'a t -> 'a t
+(** Same as {!filter}, but the predicate is applied to the index of
+   the element as first argument (counting from 0), and the element
+   itself as second argument.
+
+   @since 5.4
+*)
 
 val filter_map : ('a -> 'b option) -> 'a t -> 'b t
 (** [filter_map f xs] is the sequence of the elements [y] such that
@@ -490,8 +543,7 @@ val drop : int -> 'a t -> 'a t
 
     [drop] is lazy: the first [n+1] elements of the sequence [xs]
     are demanded only when the first element of [drop n xs] is
-    demanded. For this reason, [drop 1 xs] is {i not} equivalent
-    to [tail xs], which queries [xs] immediately.
+    demanded.
 
     @raise Invalid_argument if [n] is negative.
 
@@ -725,9 +777,9 @@ val partition : ('a -> bool) -> 'a t -> 'a t * 'a t
     [filter p xs, filter (fun x -> not (p x)) xs].
 
     Consuming both of the sequences returned by [partition p xs] causes
-    [xs] to be consumed twice and causes the function [f] to be applied
-    twice to each element of the list.
-    Therefore, [f] should be pure and cheap.
+    [xs] to be consumed twice and causes the function [p] to be applied
+    twice to each element of the sequence.
+    Therefore, [p] should be pure and cheap.
     Furthermore, [xs] should be persistent and cheap.
     If that is not the case, use [partition p (memoize xs)].
 

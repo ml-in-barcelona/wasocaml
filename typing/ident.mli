@@ -24,7 +24,8 @@ include Identifiable.S with type t := t
    - [compare] compares identifiers by binding location
 *)
 
-val print_with_scope : Format.formatter -> t -> unit
+val doc_print: t Format_doc.printer
+val print_with_scope : t Format_doc.printer
         (** Same as {!print} except that it will also add a "[n]" suffix
             if the scope of the argument is [n]. *)
 
@@ -50,26 +51,95 @@ val same: t -> t -> bool
             [create_*], or if they are both persistent and have the same
             name. *)
 
+val compare_stamp: t -> t -> int
+        (** Compare only the internal stamps, 0 if absent *)
+
 val compare: t -> t -> int
+        (** Compare identifiers structurally, including the name *)
 
 val global: t -> bool
 val is_predef: t -> bool
+val is_unscoped: t -> bool
 
 val scope: t -> int
 
 val lowest_scope : int
 val highest_scope: int
 
+
 val reinit: unit -> unit
 
+(**
+    Unscoped defines a notion of identifier that are bound locally inside a
+    module-dependant function type : [(module M : S) -> t)].
+
+    Those identifiers do not have scopes because they are bound locally and can
+    be unified with each other to respect alpha-conversion.
+*)
+module Unscoped : sig
+   type t
+
+   val create : string -> t
+   val refresh: t -> t
+
+   val name: t -> string
+   val same: t -> t -> bool
+
+   type change
+   val change_log: (change -> unit) ref
+   val undo_change: change -> unit
+   val link: t -> t -> unit
+
+   module Set : Stdlib.Set.S with type elt = t
+end
+
+val of_unscoped: Unscoped.t -> t
+val find_unscoped: t -> Unscoped.t option
+
+val equiv: (Unscoped.t * Unscoped.t) list -> t -> t -> bool
+        (** Same as [same] up to the fact that identifiers
+            created by [Unscoped.create] are equivalent only
+            the corresponding pair is stored in the list. *)
+
+
 type 'a tbl
-        (* Association tables from identifiers to type 'a. *)
+(** ['a tbl] represents association tables from identifiers to values
+   of type ['a].
+
+   ['a tbl] plays the role of map, but bindings can be looked up
+   from either the full Ident using [find_same], or just its
+   user-visible name using [find_name]. In general the two lookups may
+   not return the same result, as an identifier may have been shadowed
+   in the environment by a distinct identifier with the same name.
+
+   [find_all] returns the bindings for all idents of a given name,
+   most recently introduced first.
+
+   In other words,
+     ['a tbl]
+   corresponds to
+     [(Ident.t * 'a) list Map.Make(String)]
+   and the implementation is very close to that representation.
+
+   Note in particular that searching among idents of the same name
+   takes linear time, and that [add] simply extends the list without
+   checking for duplicates. So it is not a good idea to implement
+   union by repeated [add] calls, which may result in many duplicated
+   identifiers and poor [find_same] performance. It is even possible
+   to build overly large same-name lists such that non-recursive
+   functions like [find_all] or [fold_all] blow the stack.
+
+   You should probably use [Map.Make(Ident)] instead, unless you
+   really need to query bindings by user-visible name, not just by
+   unique identifiers.
+*)
 
 val empty: 'a tbl
 val add: t -> 'a -> 'a tbl -> 'a tbl
 val find_same: t -> 'a tbl -> 'a
 val find_name: string -> 'a tbl -> t * 'a
 val find_all: string -> 'a tbl -> (t * 'a) list
+val find_all_seq: string -> 'a tbl -> (t * 'a) Seq.t
 val fold_name: (t -> 'a -> 'b -> 'b) -> 'a tbl -> 'b -> 'b
 val fold_all: (t -> 'a -> 'b -> 'b) -> 'a tbl -> 'b -> 'b
 val iter: (t -> 'a -> unit) -> 'a tbl -> unit

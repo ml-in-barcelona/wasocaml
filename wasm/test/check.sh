@@ -5,7 +5,7 @@ set -u
 usage() {
   echo "usage: $0 [-o OCAMLOPT] [-n NODE] [-d OUTDIR] [-j JOBS] [FILE.ml | DIR ...]"
   echo "Compiles each file, then compares the Wasm program with the native one."
-  echo "The files of a DIR are compiled separately, in order, then linked."
+  echo "The files of a DIR are compiled separately, then linked."
   echo "OCAMLOPTFLAGS replaces the default flags, -O3."
   exit 2
 }
@@ -39,16 +39,16 @@ fi
 mkdir -p "$OUT"
 
 compile() {
-  local ml
+  local ml files
   if [ ! -d "$1" ]; then
     timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS "$(basename "$1")"
     return
   fi
-  for ml in *.ml; do
+  files=$("$OCAMLOPT" -depend -sort *.ml) || return 1
+  for ml in $files; do
     timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS -c "$ml" || return 1
   done
-  set -- *.ml
-  timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS "${@/%.ml/.cmx}"
+  timeout 600 "$OCAMLOPT" $OCAMLOPTFLAGS ${files//.ml/.cmx}
 }
 
 check() {

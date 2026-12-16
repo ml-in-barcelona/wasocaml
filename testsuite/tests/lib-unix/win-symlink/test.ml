@@ -1,11 +1,13 @@
 (* TEST
-
-* libwin32unix
-   include unix
-** has_symlink
-*** bytecode
-*** native
-
+ include unix;
+ hasunix;
+ target-windows;
+ has_symlink;
+ {
+   bytecode;
+ }{
+   native;
+ }
 *)
 
 let link1 = "link1"

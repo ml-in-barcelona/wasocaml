@@ -144,13 +144,13 @@ val bprintf : Buffer.t -> ('a, Buffer.t, unit) format -> 'a
 val ifprintf : 'b -> ('a, 'b, 'c, unit) format4 -> 'a
 (** Same as {!Printf.fprintf}, but does not print anything.
     Useful to ignore some material when conditionally printing.
-    @since 3.10.0
+    @since 3.10
 *)
 
 val ibprintf : Buffer.t -> ('a, Buffer.t, unit) format -> 'a
 (** Same as {!Printf.bprintf}, but does not print anything.
     Useful to ignore some material when conditionally printing.
-    @since 4.11.0
+    @since 4.11
 *)
 
 (** Formatted output functions with continuations. *)
@@ -159,36 +159,113 @@ val kfprintf : (out_channel -> 'd) -> out_channel ->
               ('a, out_channel, unit, 'd) format4 -> 'a
 (** Same as [fprintf], but instead of returning immediately,
    passes the out channel to its first argument at the end of printing.
-   @since 3.09.0
+   @since 3.09
 *)
 
 val ikfprintf : ('b -> 'd) -> 'b -> ('a, 'b, 'c, 'd) format4 -> 'a
 (** Same as [kfprintf] above, but does not print anything.
    Useful to ignore some material when conditionally printing.
-   @since 4.01.0
+   @since 4.01
 *)
 
 val ksprintf : (string -> 'd) -> ('a, unit, string, 'd) format4 -> 'a
 (** Same as [sprintf] above, but instead of returning the string,
    passes it to the first argument.
-   @since 3.09.0
+   @since 3.09
 *)
 
 val kbprintf : (Buffer.t -> 'd) -> Buffer.t ->
               ('a, Buffer.t, unit, 'd) format4 -> 'a
 (** Same as [bprintf], but instead of returning immediately,
    passes the buffer to its first argument at the end of printing.
-   @since 3.10.0
+   @since 3.10
 *)
 
 val ikbprintf : (Buffer.t -> 'd) -> Buffer.t ->
                ('a, Buffer.t, unit, 'd) format4 -> 'a
 (** Same as [kbprintf] above, but does not print anything.
    Useful to ignore some material when conditionally printing.
-   @since 4.11.0
+   @since 4.11
+*)
+
+(** Formatted output functions with heterogeneous argument lists.
+
+  The following functions behave the same as their non-'l' counter-parts, but
+  receive their arguments bundled in a single heterogeneous list.
+
+  The heterogeneous list serves as a syntactically-delimited
+  collection of arguments, eliminating the need for continuation variants.
+  This approach also improves the clarity of type error messages,
+  especially when there is a mismatch between the format string and the
+  number of arguments provided.
+
+  For example:
+  {[
+    Printf.lprintf "%s %d %.02f %c\n" [ "ocaml"; 42; 3.14; 'c' ]
+  ]}
+*)
+
+module Args : sig
+  type ('a, 'r) t =
+    | [] : ('r, 'r) t
+    | (::) : 'a * ('b, 'r) t -> ('a -> 'b, 'r) t
+
+  val apply : 'a -> ('a, 'r) t -> 'r
+
+  val ( @ ) : ('a, 'r1) t -> ('r1, 'r2) t -> ('a, 'r2) t
+end
+(** The [Args] module defines a heterogeneous list type, which can be
+    used as the argument of the [l*printf] functions.
+    For more documentation, see the similar module {!Format.Args}. *)
+
+val lfprintf : out_channel ->
+              ('a, out_channel, unit) format ->
+              ('a, unit) Args.t ->
+              unit
+(** Same as [fprintf] above, but with the arguments bundled in a single
+    heterogeneous list.
+    For example:
+  {[
+    Printf.lfprintf (open_out "some/file.txt") "@[%s@ %d@]@." [ "x ="; 1 ]
+  ]}
+   @since 5.5
+*)
+
+val lbprintf : Buffer.t ->
+              ('a, Buffer.t, unit) format ->
+              ('a, unit) Args.t ->
+              unit
+(** Same as [bprintf] above, but with the arguments bundled in a single
+    heterogeneous list.
+   @since 5.5
+*)
+
+val lprintf : ('a, out_channel, unit) format ->
+              ('a, unit) Args.t ->
+              unit
+(** Same as [printf] above, but with the arguments bundled in a single
+    heterogeneous list.
+   @since 5.5
+*)
+
+val leprintf : ('a, out_channel, unit) format ->
+              ('a, unit) Args.t ->
+              unit
+(** Same as [eprintf] above, but with the arguments bundled in a single
+    heterogeneous list.
+   @since 5.5
+*)
+
+val lsprintf : ('a, unit, string) format ->
+            ('a, string) Args.t ->
+            string
+(** Same as [sprintf] above, but with the arguments bundled in a single
+    heterogeneous list.
+   @since 5.5
 *)
 
 (** Deprecated *)
 
 val kprintf : (string -> 'b) -> ('a, unit, string, 'b) format4 -> 'a
+[@@ocaml.deprecated "Use Printf.ksprintf instead."]
 (** A deprecated synonym for [ksprintf]. *)

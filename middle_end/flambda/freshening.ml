@@ -158,6 +158,11 @@ let add_variables t defs =
       let id', t = add_variable t id in
       (id', data) :: defs, t) defs ([], t)
 
+let add_variables3 t defs =
+  List.fold_right (fun (id, data1, data2) (defs, t) ->
+      let id', t = add_variable t id in
+      (id', data1, data2) :: defs, t) defs ([], t)
+
 let add_variables' t ids =
   List.fold_right (fun id (ids, t) ->
       let id', t = add_variable t id in
@@ -368,7 +373,7 @@ module Project_var = struct
   module Compose (T : Identifiable.S) = struct
     let compose ~earlier ~later =
       if (T.Map.equal T.equal) earlier later
-        || T.Map.cardinal later = 0
+        || T.Map.is_empty later
       then
         earlier
       else

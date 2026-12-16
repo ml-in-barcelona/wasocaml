@@ -22,6 +22,7 @@ open! Int_replace_polymorphic_compare
 let prim_size (prim : Clambda_primitives.primitive) args =
   match prim with
   | Pmakeblock _ -> 5 + List.length args
+  | Pmakelazyblock _ -> 6
   | Pfield _ -> 1
   | Psetfield (_, isptr, init) ->
     begin match init with
@@ -85,9 +86,6 @@ let lambda_smaller' lam ~than:threshold =
       lambda_named_size defining_expr;
       lambda_size body
     | Let_mutable { body } -> lambda_size body
-    | Let_rec (bindings, body) ->
-      List.iter (fun (_, lam) -> lambda_named_size lam) bindings;
-      lambda_size body
     | Switch (_, sw) ->
       let cost cases =
         let size = List.length cases in
@@ -266,13 +264,14 @@ module Benefit = struct
     | Switch _ | String_switch _ | Static_raise _ | Try_with _
     | If_then_else _ | While _ | For _ -> b := remove_branch !b
     | Apply _ | Send _ -> b := remove_call !b
-    | Let _ | Let_mutable _ | Let_rec _ | Proved_unreachable | Var _
+    | Let _ | Let_mutable _ | Proved_unreachable | Var _
     | Static_catch _ -> ()
 
   let remove_code_helper_named b (named : Flambda.named) =
     match named with
     | Set_of_closures _
-    | Prim ((Pmakearray _ | Pmakeblock _ | Pduprecord _), _, _) ->
+    | Prim ((Pmakearray _ | Pmakeblock _
+            | Pmakelazyblock _ | Pduprecord _), _, _) ->
       b := remove_alloc !b
       (* CR-soon pchambart: should we consider that boxed integer and float
          operations are allocations ? *)

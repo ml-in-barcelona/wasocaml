@@ -1,6 +1,6 @@
 (* TEST
-   flags = " -short-paths "
-   * toplevel
+ flags = " -short-paths ";
+ toplevel;
 *)
 
 (** Test that short-path printtyp does not fail on packed module.
@@ -10,5 +10,5 @@
 *)
 module type S = sig type t end;;
 module N = struct type 'a t = 'a end;;
-let f (module M:S with type t = unit) = ();;
+let f ((module M):(module S with type t = unit)) = ();;
 let () = f (module N);;

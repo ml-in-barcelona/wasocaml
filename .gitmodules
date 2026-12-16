@@ -1,3 +1,5 @@
 [submodule "flexdll"]
-    path = flexdll
-    url = https://github.com/alainfrisch/flexdll.git
+	path = flexdll
+	url = https://github.com/ocaml/flexdll.git
+	shallow = true
+	branch = master

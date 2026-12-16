@@ -83,9 +83,9 @@ let remove_duplicates (type a) compare (li : a list) =
 let rec string_of_longident li =
   match li with
   | Longident.Lident s -> s
-  | Longident.Ldot(li, s) -> string_of_longident li ^ "." ^ s
+  | Longident.Ldot(li, s) -> string_of_longident li.txt ^ "." ^ s.txt
   | Longident.Lapply(l1, l2) ->
-      string_of_longident l1 ^ "(" ^ string_of_longident l2 ^ ")"
+      string_of_longident l1.txt ^ "(" ^ string_of_longident l2.txt ^ ")"
 
 let rec string_of_text t =
   let rec iter t_ele =
@@ -197,6 +197,19 @@ let string_of_return_opt return_opt =
     None -> ""
   | Some s -> Odoc_messages.returns^" "^(string_of_text s)^"\n"
 
+let string_of_alert_list l =
+  List.concat_map
+    (fun al ->
+      let payload =
+        match al.Odoc_types.alert_payload with
+        | Some p -> [ " "; p ]
+        | None -> []
+      in
+      Odoc_messages.alert :: " " :: al.Odoc_types.alert_name
+      :: (payload @ [ "\n" ]))
+    l
+  |> String.concat ""
+
 let string_of_info i =
   let module M = Odoc_types in
   (match i.M.i_deprecated with
@@ -211,7 +224,8 @@ let string_of_info i =
   (string_of_version_opt i.M.i_version)^
   (string_of_since_opt i.M.i_since)^
   (string_of_raised_exceptions i.M.i_raised_exceptions)^
-  (string_of_return_opt i.M.i_return_value)
+  (string_of_return_opt i.M.i_return_value)^
+  (string_of_alert_list i.M.i_alerts)
 
 let apply_opt f v_opt =
   match v_opt with
@@ -485,7 +499,7 @@ let remove_option typ =
     | Tvar _
     | Tunivar _
     | Tpoly _
-    | Tarrow _
+    | Tarrow _ | Tfunctor _
     | Ttuple _
     | Tobject _
     | Tfield _

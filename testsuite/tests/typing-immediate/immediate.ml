@@ -1,12 +1,12 @@
 (* TEST
-   * expect
+ expect;
 *)
 
 module type S = sig type t [@@immediate] end;;
 module F (M : S) : S = M;;
 [%%expect{|
 module type S = sig type t [@@immediate] end
-module F : functor (M : S) -> S
+module F : (M : S) -> S
 |}];;
 
 (* VALID DECLARATIONS *)
@@ -52,6 +52,12 @@ module FM_valid = F (struct type t = int end);;
 [%%expect{|
 module M_valid : S
 module FM_valid : S
+|}];;
+
+(* Valid for empty types *)
+module Empty_valid : S = struct type t = | end;;
+[%%expect{|
+module Empty_valid : S
 |}];;
 
 (* Practical usage over modules *)
@@ -110,7 +116,7 @@ Line 2, characters 2-31:
 2 |   type t = string [@@immediate]
       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 Error: Types marked with the immediate attribute must be non-pointer types
-       like int or bool.
+       like "int" or "bool".
 |}];;
 
 (* Not guaranteed that t is immediate, so this is an invalid declaration *)
@@ -123,7 +129,7 @@ Line 3, characters 2-26:
 3 |   type s = t [@@immediate]
       ^^^^^^^^^^^^^^^^^^^^^^^^
 Error: Types marked with the immediate attribute must be non-pointer types
-       like int or bool.
+       like "int" or "bool".
 |}];;
 
 (* Can't ascribe to an immediate type signature with a non-immediate type *)
@@ -149,7 +155,6 @@ Error: Signature mismatch:
 
 (* Same as above but with explicit signature *)
 module M_invalid : S = struct type t = string end;;
-module FM_invalid = F (struct type t = string end);;
 [%%expect{|
 Line 1, characters 23-49:
 1 | module M_invalid : S = struct type t = string end;;
@@ -162,6 +167,19 @@ Error: Signature mismatch:
          type t [@@immediate]
        The first is not an immediate type.
 |}];;
+module FM_invalid = F (struct type t = string end);;
+[%%expect{|
+Line 1, characters 20-50:
+1 | module FM_invalid = F (struct type t = string end);;
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Error: Modules do not match: sig type t = string end is not included in
+       S
+     Type declarations do not match:
+       type t = string
+     is not included in
+       type t [@@immediate]
+     The first is not an immediate type.
+|}];;
 
 (* Can't use a non-immediate type even if mutually recursive *)
 module E = struct
@@ -173,5 +191,5 @@ Line 2, characters 2-26:
 2 |   type t = s [@@immediate]
       ^^^^^^^^^^^^^^^^^^^^^^^^
 Error: Types marked with the immediate attribute must be non-pointer types
-       like int or bool.
+       like "int" or "bool".
 |}];;

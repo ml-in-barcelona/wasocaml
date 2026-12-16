@@ -155,7 +155,7 @@ module Processed_what_to_specialise = struct
        needs a "new inner var" and a "new outer var".  However if there
        is already a lifted projection being introduced around the set
        of closures (corresponding to another new specialised argument),
-       we should re-use its "new outer var" to avoid duplication of
+       we should reuse its "new outer var" to avoid duplication of
        projection definitions.  Likewise if the definition is just
        [Existing_inner_free_var], in which case we can use the
        corresponding existing outer free variable. *)
@@ -547,12 +547,12 @@ module Make (T : S) = struct
     let set_of_closures = t.set_of_closures in
     let fun_var = for_one_function.fun_var in
     let function_decl = for_one_function.function_decl in
-    let num_definitions =
-      Variable.Map.cardinal for_one_function.
+    let has_no_definition =
+      Variable.Map.is_empty for_one_function.
         new_definitions_indexed_by_new_inner_vars
     in
     if function_decl.stub
-      || num_definitions < 1
+      || has_no_definition
       || Variable.Map.mem fun_var set_of_closures.direct_call_surrogates
     then
       None

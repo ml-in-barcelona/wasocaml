@@ -1,5 +1,5 @@
 (* TEST
-    * expect
+ expect;
 *)
 
 module Variants = struct
@@ -25,14 +25,14 @@ module type Foo = sig
   val x : foo M.t -> unit
 end
 
-let ffoo t (module F : Foo) =
+let ffoo t ((module F) : (module Foo)) =
   F.x t
 
 module type Bar = sig
   val x : bar M.t -> unit
 end
 
-let fbar t (module B : Bar) =
+let fbar t ((module B) : (module Bar)) =
   B.x t
 
 let (foo : foo M.t) = M.foo ()
@@ -64,10 +64,10 @@ let f2 = ffoo bar;;
 Line 1, characters 14-17:
 1 | let f2 = ffoo bar;;
                   ^^^
-Error: This expression has type Variants.bar M.t
-       but an expression was expected of type Variants.foo M.t
-       Type Variants.bar = [ `Bar ] is not compatible with type Variants.foo
-       The first variant type does not allow tag(s) `Foo
+Error: The value "bar" has type "Variants.bar M.t"
+       but an expression was expected of type "Variants.foo M.t"
+       Type "Variants.bar" = "[ `Bar ]" is not compatible with type "Variants.foo"
+       The first variant type does not allow tag(s) "`Foo"
 |}]
 
 let f3 = fbar foo;;
@@ -75,8 +75,8 @@ let f3 = fbar foo;;
 Line 1, characters 14-17:
 1 | let f3 = fbar foo;;
                   ^^^
-Error: This expression has type Variants.foo M.t
-       but an expression was expected of type Variants.bar M.t
-       Type Variants.foo is not compatible with type Variants.bar = [ `Bar ]
-       The second variant type does not allow tag(s) `Foo
+Error: The value "foo" has type "Variants.foo M.t"
+       but an expression was expected of type "Variants.bar M.t"
+       Type "Variants.foo" is not compatible with type "Variants.bar" = "[ `Bar ]"
+       The second variant type does not allow tag(s) "`Foo"
 |}]

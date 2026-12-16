@@ -15,9 +15,6 @@
 
 open Printf
 
-let syslib x =
-  if Config.ccomp_type = "msvc" then x ^ ".lib" else "-l" ^ x
-
 let mklib out files opts =
   if Config.ccomp_type = "msvc"
   then let machine =
@@ -26,24 +23,22 @@ let mklib out files opts =
     else ""
   in
   Printf.sprintf "link -lib -nologo %s-out:%s %s %s" machine out opts files
-  else Printf.sprintf "%s rc %s %s %s" Config.ar out opts files
+  else Printf.sprintf "%s rcs %s %s %s" Config.ar out opts files
 
-(* PR#4783: under Windows, don't use absolute paths because we do
-   not know where the binary distribution will be installed. *)
 let compiler_path name =
-  if Sys.os_type = "Win32" then name else Filename.concat Config.bindir name
+  Filename.concat Config.bindir name
 
 let bytecode_objs = ref []  (* .cmo,.cma,.ml,.mli files to pass to ocamlc *)
 and native_objs = ref []    (* .cmx,.ml,.mli files to pass to ocamlopt *)
 and c_objs = ref []         (* .o, .a, .obj, .lib, .dll, .dylib, .so files to
-                               pass to mksharedlib and ar *)
+                               pass to mkdll and ar *)
 and caml_libs = ref []      (* -cclib to pass to ocamlc, ocamlopt *)
 and caml_opts = ref []      (* -ccopt to pass to ocamlc, ocamlopt *)
 and dynlink = ref Config.supports_shared_libraries
 and failsafe = ref false    (* whether to fall back on static build only *)
-and c_libs = ref []         (* libs to pass to mksharedlib and ocamlc -cclib *)
-and c_Lopts = ref []      (* options to pass to mksharedlib and ocamlc -cclib *)
-and c_opts = ref []       (* options to pass to mksharedlib and ocamlc -ccopt *)
+and c_libs = ref []         (* libs to pass to mkdll and ocamlc -cclib *)
+and c_Lopts = ref []      (* options to pass to mkdll and ocamlc -cclib *)
+and c_opts = ref []       (* options to pass to mkdll and ocamlc -ccopt *)
 and ld_opts = ref []        (* options to pass only to the linker *)
 and ocamlc = ref (compiler_path "ocamlc")
 and ocamlc_opts = ref []    (* options to pass only to ocamlc *)
@@ -54,6 +49,7 @@ and output_c = ref ""       (* Output name for C part of library *)
 and rpath = ref []          (* rpath options *)
 and debug = ref false       (* -g option *)
 and verbose = ref false
+and suffixed = ref false    (* -suffixed option *)
 
 let starts_with s pref =
   String.length s >= String.length pref &&
@@ -61,19 +57,16 @@ let starts_with s pref =
 let ends_with = Filename.check_suffix
 let chop_prefix s pref =
   String.sub s (String.length pref) (String.length s - String.length pref)
-let chop_suffix = Filename.chop_suffix
 
 exception Bad_argument of string
 
 let print_version () =
   printf "ocamlmklib, version %s\n" Sys.ocaml_version;
-  exit 0;
-;;
+  exit 0
 
 let print_version_num () =
   printf "%s\n" Sys.ocaml_version;
-  exit 0;
-;;
+  exit 0
 
 let parse_arguments argv =
   let args = Stack.create () in
@@ -170,8 +163,12 @@ let parse_arguments argv =
       c_opts := s :: !c_opts
     else if s = "-framework" then
       (let a = next_arg s in c_opts := a :: s :: !c_opts)
+    else if s = "-suffixed" then
+      suffixed := true
+    else if s = "-no-suffixed" then
+      suffixed := false
     else if starts_with s "-" then
-      prerr_endline ("Unknown option " ^ s)
+      raise (Bad_argument("Unknown option " ^ s))
     else
       raise (Bad_argument("Don't know what to do with " ^ s))
   done;
@@ -184,46 +181,49 @@ let parse_arguments argv =
 
   if !output_c = "" then output_c := !output
 
-let usage = "\
-Usage: ocamlmklib [options] <.cmo|.cma|.cmx|.ml|.mli|.o|.a|.obj|.lib|\
-                             .dll|.dylib files>\
-\nOptions are:\
-\n  -args <file>   Read additional newline-terminated command line arguments\
-\n                 from <file>\
-\n  -args0 <file>  Read additional null character terminated command line\
-\n                 arguments from <file>\
-\n  -cclib <lib>   C library passed to ocamlc -a or ocamlopt -a only\
-\n  -ccopt <opt>   C option passed to ocamlc -a or ocamlopt -a only\
-\n  -custom        Disable dynamic loading\
-\n  -g             Build with debug information\
-\n  -dllpath <dir> Add <dir> to the run-time search path for DLLs\
-\n  -F<dir>        Specify a framework directory (MacOSX)\
-\n  -framework <name>    Use framework <name> (MacOSX)\
-\n  -help          Print this help message and exit\
-\n  --help         Same as -help\
-\n  -h             Same as -help\
-\n  -I <dir>       Add <dir> to the path searched for OCaml object files\
-\n  -failsafe      fall back to static linking if DLL construction failed\
-\n  -ldopt <opt>   C option passed to the shared linker only\
-\n  -linkall       Build OCaml archive with link-all behavior\
-\n  -l<lib>        Specify a dependent C library\
-\n  -L<dir>        Add <dir> to the path searched for C libraries\
-\n  -ocamlc <cmd>  Use <cmd> in place of \"ocamlc\"\
-\n  -ocamlcflags <opt>    Pass <opt> to ocamlc\
-\n  -ocamlopt <cmd> Use <cmd> in place of \"ocamlopt\"\
-\n  -ocamloptflags <opt>  Pass <opt> to ocamlopt\
-\n  -o <name>      Generated OCaml library is named <name>.cma or <name>.cmxa\
-\n  -oc <name>     Generated C library is named dll<name>.so or lib<name>.a\
-\n  -rpath <dir>   Same as -dllpath <dir>\
-\n  -R<dir>        Same as -rpath\
-\n  -verbose       Print commands before executing them\
-\n  -v             same as -verbose\
-\n  -version       Print version and exit\
-\n  -vnum          Print version number and exit\
-\n  -Wl,-rpath,<dir>     Same as -dllpath <dir>\
-\n  -Wl,-rpath -Wl,<dir> Same as -dllpath <dir>\
-\n  -Wl,-R<dir>          Same as -dllpath <dir>\
-\n"
+let usage =
+{|Usage: ocamlmklib [options] <.cmo|.cma|.cmx|.ml|.mli|.o|.a|.obj|.lib|
+                             .dll|.dylib files>
+Options are:
+  -args <file>   Read additional newline-terminated command line arguments
+                 from <file>
+  -args0 <file>  Read additional null character terminated command line
+                 arguments from <file>
+  -cclib <lib>   C library passed to ocamlc -a or ocamlopt -a only
+  -ccopt <opt>   C option passed to ocamlc -a or ocamlopt -a only
+  -custom        Disable dynamic loading
+  -g             Build with debug information
+  -dllpath <dir> Add <dir> to the run-time search path for DLLs
+  -F<dir>        Specify a framework directory (MacOSX)
+  -framework <name>    Use framework <name> (MacOSX)
+  -help          Print this help message and exit
+  --help         Same as -help
+  -h             Same as -help
+  -I <dir>       Add <dir> to the path searched for OCaml object files
+  -failsafe      fall back to static linking if DLL construction failed
+  -ldopt <opt>   C option passed to the shared linker only
+  -linkall       Build OCaml archive with link-all behavior
+  -l<lib>        Specify a dependent C library
+  -L<dir>        Add <dir> to the path searched for C libraries
+  -ocamlc <cmd>  Use <cmd> in place of "ocamlc"
+  -ocamlcflags <opt>    Pass <opt> to ocamlc
+  -ocamlopt <cmd> Use <cmd> in place of "ocamlopt"
+  -ocamloptflags <opt>  Pass <opt> to ocamlopt
+  -o <name>      Generated OCaml library is named <name>.cma or <name>.cmxa
+  -oc <name>     Generated C library is named dll<name>.so or lib<name>.a
+  -rpath <dir>   Same as -dllpath <dir>
+  -R<dir>        Same as -rpath
+  -suffixed      Append runtime ID to any generated shared libraries
+  -no-suffixed   Do not append runtime ID to any generated shared libraries
+                 (default)
+  -verbose       Print commands before executing them
+  -v             same as -verbose
+  -version       Print version and exit
+  -vnum          Print version number and exit
+  -Wl,-rpath,<dir>     Same as -dllpath <dir>
+  -Wl,-rpath -Wl,<dir> Same as -dllpath <dir>
+  -Wl,-R<dir>          Same as -dllpath <dir>
+|}
 
 let command cmd =
   if !verbose then (print_string "+ "; print_string cmd; print_newline());
@@ -259,7 +259,6 @@ let prepostfix pre name post =
   let base = Filename.basename name in
   let dir = Filename.dirname name in
   Filename.concat dir (pre ^ base ^ post)
-;;
 
 let transl_path s =
   match Sys.os_type with
@@ -293,11 +292,17 @@ let flexdll_dirs =
 let build_libs () =
   if !c_objs <> [] then begin
     if !dynlink then begin
+      let dllname =
+        if !suffixed then
+          Misc.RuntimeID.stubslib !output_c
+        else
+          !output_c
+      in
       let retcode = command
           (Printf.sprintf "%s %s -o %s %s %s %s %s %s %s"
              Config.mkdll
              (if !debug then "-g" else "")
-             (prepostfix "dll" !output_c Config.ext_dll)
+             (prepostfix "dll" dllname Config.ext_dll)
              (String.concat " " !c_objs)
              (String.concat " " !c_opts)
              (String.concat " " !ld_opts)
@@ -315,7 +320,7 @@ let build_libs () =
   end;
   if !bytecode_objs <> [] then
     scommand
-      (sprintf "%s -a %s %s %s -o %s.cma %s %s -dllib -l%s -cclib -l%s \
+      (sprintf "%s -a %s %s %s -o %s.cma %s %s -dllib%s -l%s -cclib -l%s \
                    %s %s %s %s"
                   (transl_path !ocamlc)
                   (if !debug then "-g" else "")
@@ -324,6 +329,7 @@ let build_libs () =
                   !output
                   (String.concat " " !caml_opts)
                   (String.concat " " !bytecode_objs)
+                  (if !suffixed then "-suffixed" else "")
                   (Filename.basename !output_c)
                   (Filename.basename !output_c)
                   (String.concat " " (prefix_list "-ccopt " !c_opts))
@@ -345,7 +351,7 @@ let build_libs () =
                   (String.concat " " (prefix_list "-cclib " !c_libs))
                   (String.concat " " !caml_libs))
 
-let _ =
+let main () =
   try
     parse_arguments Sys.argv;
     build_libs()
@@ -358,3 +364,5 @@ let _ =
       prerr_string "System error: "; prerr_endline s; exit 4
   | x ->
       raise x
+
+let _ = main ()

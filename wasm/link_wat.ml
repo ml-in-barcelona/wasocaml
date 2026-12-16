@@ -160,27 +160,27 @@ let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
 
 let report_error ppf = function
   | Missing_wasm name ->
-    Format.fprintf ppf
+    Format_doc.fprintf ppf
       "The module %s has no Wasm code: it was built with -pack or WASM=0.@ Set \
        WASM=0 to link native code only." name
   | Missing_runtime filename ->
-    Format.fprintf ppf "Cannot find the Wasm runtime file %a"
-      Location.print_filename filename
+    Format_doc.fprintf ppf "Cannot find the Wasm runtime file %a"
+      Location.Doc.quoted_filename filename
   | Command_failed (tool, 127) ->
-    Format.fprintf ppf "Cannot run %s: is Binaryen installed and in the PATH?"
+    Format_doc.fprintf ppf "Cannot run %s: is Binaryen installed and in the PATH?"
       tool
   | Command_failed ((("wasm-opt" | "wasm-dis") as tool), code) ->
-    Format.fprintf ppf
+    Format_doc.fprintf ppf
       "Error during Wasm linking: %s failed (exit code %d).@ Set WASM_OPT=0 \
        to link without wasm-opt." tool code
   | Command_failed (tool, code) ->
-    Format.fprintf ppf "Error during Wasm linking: %s failed (exit code %d)"
+    Format_doc.fprintf ppf "Error during Wasm linking: %s failed (exit code %d)"
       tool code
   | Unresolved_imports names ->
-    Format.fprintf ppf
+    Format_doc.fprintf ppf
       "@[<v>The Wasm runtime has no definition of these functions:@,%a@,Set \
        WASM=0 to link native code only.@]"
-      (Format.pp_print_list Format.pp_print_string)
+      (Format_doc.pp_print_list Format_doc.pp_print_string)
       names
 
 let () =

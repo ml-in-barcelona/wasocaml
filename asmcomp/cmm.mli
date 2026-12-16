@@ -132,19 +132,24 @@ type memory_chunk =
   | Sixteen_signed
   | Thirtytwo_unsigned
   | Thirtytwo_signed
-  | Word_int                           (* integer or pointer outside heap *)
-  | Word_val                           (* pointer inside heap or encoded int *)
+  | Sixtyfour          (* 64-bit integer whose accesses do not follow OCaml
+                          relaxed memory model *)
+  | Word_int           (* Integer or pointer outside heap *)
+  | Word_val           (* Pointer inside heap or encoded int *)
   | Single
-  | Double                             (* word-aligned 64-bit float
-                                          see PR#10433 *)
+  | Double             (* Word-aligned 64-bit float. See PR#10433. *)
 
 and operation =
     Capply of machtype
   | Cextcall of string * machtype * exttype list * bool
       (** The [machtype] is the machine type of the result.
           The [exttype list] describes the unboxing types of the arguments.
-          An empty list means "all arguments are machine words [XInt]". *)
-  | Cload of memory_chunk * Asttypes.mutable_flag
+          An empty list means "all arguments are machine words [XInt]".
+          The boolean indicates whether the function may allocate. *)
+  | Cload of
+      { memory_chunk: memory_chunk
+      ; mutability: Asttypes.mutable_flag
+      ; is_atomic: bool }
   | Calloc
   | Cstore of memory_chunk * Lambda.initialization_or_assignment
   | Caddi | Csubi | Cmuli | Cmulhi | Cdivi | Cmodi
@@ -163,6 +168,8 @@ and operation =
                    It results in a bounds error if the index is greater than
                    or equal to the bound. *)
   | Copaque (* Sys.opaque_identity *)
+  | Cdls_get
+  | Cpoll
 
 (** Every basic block should have a corresponding [Debuginfo.t] for its
     beginning. *)
@@ -172,6 +179,7 @@ and expression =
   | Cconst_float of float * Debuginfo.t
   | Cconst_symbol of string * Debuginfo.t
   | Cvar of Backend_var.t
+  | Cvar_mut of Backend_var.t
   | Clet of Backend_var.With_provenance.t * expression * expression
   | Clet_mut of Backend_var.With_provenance.t * machtype
                 * expression * expression
@@ -194,6 +202,7 @@ and expression =
   | Cexit of int * expression list
   | Ctrywith of expression * Backend_var.With_provenance.t * expression
       * Debuginfo.t
+  | Creturn_addr (** Return address saved in the current call frame *)
 
 type codegen_option =
   | Reduce_code_size

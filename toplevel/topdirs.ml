@@ -17,8 +17,8 @@
 
 open Format
 open Misc
-open Longident
 open Types
+open Data_types
 open Toploop
 
 let error_fmt () =
@@ -76,7 +76,7 @@ let _ = add_directive "quit" (Directive_none dir_quit)
 let dir_directory s =
   let d = expand_directory Config.standard_library s in
   Dll.add_path [d];
-  let dir = Load_path.Dir.create d in
+  let dir = Load_path.Dir.create ~hidden:false d in
   Load_path.prepend_dir dir;
   toplevel_env :=
     Stdlib.String.Set.fold
@@ -96,7 +96,7 @@ let _ = add_directive "directory" (Directive_string dir_directory)
 let dir_remove_directory s =
   let d = expand_directory Config.standard_library s in
   let keep id =
-    match Load_path.find_uncap (Ident.name id ^ ".cmi") with
+    match Load_path.find_normalized (Ident.name id ^ ".cmi") with
     | exception Not_found -> true
     | fn -> Filename.dirname fn <> d
   in
@@ -111,7 +111,7 @@ let _ = add_directive "remove_directory" (Directive_string dir_remove_directory)
     }
 
 let dir_show_dirs () =
-  List.iter print_endline (Load_path.get_paths ())
+  List.iter print_endline (Load_path.get_path_list ())
 
 let _ = add_directive "show_dirs" (Directive_none dir_show_dirs)
     {
@@ -184,150 +184,15 @@ let _ = add_directive "mod_use" (Directive_string (with_error_fmt dir_mod_use))
 
 (* Install, remove a printer *)
 
-exception Bad_printing_function
-
-let filter_arrow ty =
-  let ty = Ctype.expand_head !toplevel_env ty in
-  match get_desc ty with
-  | Tarrow (lbl, l, r, _) when not (Btype.is_optional lbl) -> Some (l, r)
-  | _ -> None
-
-let rec extract_last_arrow desc =
-  match filter_arrow desc with
-  | None -> raise Bad_printing_function
-  | Some (_, r as res) ->
-      try extract_last_arrow r
-      with Bad_printing_function -> res
-
-let extract_target_type ty = fst (extract_last_arrow ty)
-let extract_target_parameters ty =
-  let ty = extract_target_type ty |> Ctype.expand_head !toplevel_env in
-  match get_desc ty with
-  | Tconstr (path, (_ :: _ as args), _)
-      when Ctype.all_distinct_vars !toplevel_env args ->
-        Some (path, args)
-  | _ -> None
-
-type 'a printer_type_new = Format.formatter -> 'a -> unit
-type 'a printer_type_old = 'a -> unit
-
-let printer_type ppf typename =
-  let printer_type =
-    match
-      Env.find_type_by_name
-        (Ldot(Lident "Topdirs", typename)) !toplevel_env
-    with
-    | path, _ -> path
-    | exception Not_found ->
-        fprintf ppf "Cannot find type Topdirs.%s.@." typename;
-        raise Exit
-  in
-  printer_type
-
-let match_simple_printer_type desc printer_type =
-  Ctype.begin_def();
-  let ty_arg = Ctype.newvar() in
-  begin try
-    Ctype.unify !toplevel_env
-      (Ctype.newconstr printer_type [ty_arg])
-      (Ctype.instance desc.val_type);
-  with Ctype.Unify _ ->
-    raise Bad_printing_function
-  end;
-  Ctype.end_def();
-  Ctype.generalize ty_arg;
-  (ty_arg, None)
-
-let match_generic_printer_type desc path args printer_type =
-  Ctype.begin_def();
-  let args = List.map (fun _ -> Ctype.newvar ()) args in
-  let ty_target = Ctype.newty (Tconstr (path, args, ref Mnil)) in
-  let ty_args =
-    List.map (fun ty_var -> Ctype.newconstr printer_type [ty_var]) args in
-  let ty_expected =
-    List.fold_right
-      (fun ty_arg ty -> Ctype.newty (Tarrow (Asttypes.Nolabel, ty_arg, ty,
-                                             commu_var ())))
-      ty_args (Ctype.newconstr printer_type [ty_target]) in
-  begin try
-    Ctype.unify !toplevel_env
-      ty_expected
-      (Ctype.instance desc.val_type);
-  with Ctype.Unify _ ->
-    raise Bad_printing_function
-  end;
-  Ctype.end_def();
-  Ctype.generalize ty_expected;
-  if not (Ctype.all_distinct_vars !toplevel_env args) then
-    raise Bad_printing_function;
-  (ty_expected, Some (path, ty_args))
-
-let match_printer_type ppf desc =
-  let printer_type_new = printer_type ppf "printer_type_new" in
-  let printer_type_old = printer_type ppf "printer_type_old" in
-  try
-    (match_simple_printer_type desc printer_type_new, false)
-  with Bad_printing_function ->
-    try
-      (match_simple_printer_type desc printer_type_old, true)
-    with Bad_printing_function as exn ->
-      match extract_target_parameters desc.val_type with
-      | None -> raise exn
-      | Some (path, args) ->
-          (match_generic_printer_type desc path args printer_type_new,
-           false)
-
-let find_printer_type ppf lid =
-  match Env.find_value_by_name lid !toplevel_env with
-  | (path, desc) -> begin
-    match match_printer_type ppf desc with
-    | (ty_arg, is_old_style) -> (ty_arg, path, is_old_style)
-    | exception Bad_printing_function ->
-      fprintf ppf "%a has the wrong type for a printing function.@."
-      Printtyp.longident lid;
-      raise Exit
-  end
-  | exception Not_found ->
-      fprintf ppf "Unbound value %a.@." Printtyp.longident lid;
-      raise Exit
-
 let dir_install_printer ppf lid =
-  try
-    let ((ty_arg, ty), path, is_old_style) =
-      find_printer_type ppf lid in
-    let v = eval_value_path !toplevel_env path in
-    match ty with
-    | None ->
-       let print_function =
-         if is_old_style then
-           (fun _formatter repr -> Obj.obj v (Obj.obj repr))
-         else
-           (fun formatter repr -> Obj.obj v formatter (Obj.obj repr)) in
-       install_printer path ty_arg print_function
-    | Some (ty_path, ty_args) ->
-       let rec build v = function
-         | [] ->
-            let print_function =
-              if is_old_style then
-                (fun _formatter repr -> Obj.obj v (Obj.obj repr))
-              else
-                (fun formatter repr -> Obj.obj v formatter (Obj.obj repr)) in
-            Zero print_function
-         | _ :: args ->
-            Succ
-              (fun fn -> build ((Obj.obj v : _ -> Obj.t) fn) args) in
-       install_generic_printer' path ty_path (build v ty_args)
-  with Exit -> ()
+  match Topprinters.install eval_value_path !toplevel_env lid with
+  | Error error -> Topprinters.report_error ppf error
+  | Ok () -> ()
 
 let dir_remove_printer ppf lid =
-  try
-    let (_ty_arg, path, _is_old_style) = find_printer_type ppf lid in
-    begin try
-      remove_printer path
-    with Not_found ->
-      fprintf ppf "No printer named %a.@." Printtyp.longident lid
-    end
-  with Exit -> ()
+  match Topprinters.remove !toplevel_env lid with
+  | Error error -> Topprinters.report_error ppf error
+  | Ok () -> ()
 
 let _ = add_directive "install_printer"
     (Directive_ident (with_error_fmt dir_install_printer))
@@ -376,7 +241,7 @@ let show_prim to_sig ppf lid =
     let s =
       match lid with
       | Longident.Lident s -> s
-      | Longident.Ldot (_,s) -> s
+      | Longident.Ldot (_,{ txt = s; _ }) -> s
       | Longident.Lapply _ ->
           fprintf ppf "Invalid path %a@." Printtyp.longident lid;
           raise Exit
@@ -425,10 +290,11 @@ let is_nonrec_type id td =
           nonrecursive_use:= true
     | _ -> ()
   in
-  let it =  Btype.{type_iterators with it_path } in
   let () =
-    it.it_type_declaration it td;
-    Btype.unmark_iterators.it_type_declaration Btype.unmark_iterators td
+    with_type_mark begin fun mark ->
+      let it = Btype.{(type_iterators mark) with it_path} in
+      it.it_type_declaration it td
+    end
   in
   match !recursive_use, !nonrecursive_use with
   | false, true -> Trec_not
@@ -467,8 +333,12 @@ let () =
        let desc = Env.lookup_constructor ~loc Env.Positive lid env in
        if is_exception_constructor env desc.cstr_res then
          raise Not_found;
-       let path = Btype.cstr_type_path desc in
+       let path = Data_types.cstr_res_type_path desc in
        let type_decl = Env.find_type path env in
+       let params =
+         if desc.cstr_generalized
+         then type_decl.type_params
+         else Data_types.cstr_res_type_params desc in
        if is_extension_constructor desc.cstr_tag then
          let ret_type =
            if desc.cstr_generalized then Some desc.cstr_res
@@ -476,7 +346,7 @@ let () =
          in
          let ext =
            { ext_type_path = path;
-             ext_type_params = type_decl.type_params;
+             ext_type_params = params;
              ext_args = Cstr_tuple desc.cstr_args;
              ext_ret_type = ret_type;
              ext_private = Asttypes.Public;
@@ -527,14 +397,16 @@ let is_rec_module id md =
     | Path.Pident id' -> if (Ident.same id id') then raise Exit
     | _ -> ()
   in
-  let it =  Btype.{type_iterators with it_path } in
-  let rs = match it.it_module_declaration it md with
+  with_type_mark begin fun mark ->
+    let it =  Btype.{(type_iterators mark) with it_path} in
+    match it.it_module_declaration it md with
     | () -> Trec_not
     | exception Exit -> Trec_first
-  in
-  Btype.unmark_iterators.it_module_declaration Btype.unmark_iterators md;
-  rs
+  end
 
+let secretly_the_same_path env path1 path2 =
+  let norm path = Out_type.rewrite_double_underscore_paths env path in
+  Path.same (norm path1) (norm path2)
 
 let () =
   reg_show_prim "show_module"
@@ -544,42 +416,59 @@ let () =
          | Pident id -> id
          | _ -> id
        in
-       let rec accum_aliases md acc =
-         let acc rs =
+       let rec accum_aliases path md acc =
+         let def rs =
            Sig_module (id, Mp_present,
                        {md with md_type = trim_signature md.md_type},
-                       rs, Exported) :: acc in
+                       rs, Exported) in
          match md.md_type with
-         | Mty_alias path ->
-             let md = Env.find_module path env in
-             accum_aliases md (acc Trec_not)
+         | Mty_alias new_path ->
+             let md = Env.find_module new_path env in
+             accum_aliases new_path md
+               (if secretly_the_same_path env path new_path
+                then acc
+                else def Trec_not :: acc)
          | Mty_ident _ | Mty_signature _ | Mty_functor _ ->
-             List.rev (acc (is_rec_module id md))
+             List.rev (def (is_rec_module id md) :: acc)
        in
-       accum_aliases md []
+       accum_aliases path md []
     )
     "Print the signature of the corresponding module."
 
 let () =
   reg_show_prim "show_module_type"
     (fun env loc id lid ->
-       let _path, desc = Env.lookup_modtype ~loc lid env in
-       [ Sig_modtype (id, desc, Exported) ]
+       let path, mtd = Env.lookup_modtype ~loc lid env in
+       let id = match path with
+         | Pident id -> id
+         | _ -> id
+       in
+       let rec accum_defs path mtd acc =
+         let def = Sig_modtype (id, mtd, Exported) in
+         match mtd.mtd_type with
+         | Some (Mty_ident new_path) ->
+             let mtd = Env.find_modtype new_path env in
+             accum_defs new_path mtd
+               (if secretly_the_same_path env path new_path
+                then acc
+                else def :: acc)
+         | None | Some (Mty_alias _ | Mty_signature _ | Mty_functor _) ->
+             List.rev (def :: acc)
+       in
+       accum_defs path mtd []
     )
     "Print the signature of the corresponding module type."
 
 let () =
   reg_show_prim "show_class"
     (fun env loc id lid ->
-       let path, desc_class = Env.lookup_class ~loc lid env in
+       let _path, desc_class = Env.lookup_class ~loc lid env in
        let _path, desc_cltype = Env.lookup_cltype ~loc lid env in
        let _path, typedcl = Env.lookup_type ~loc lid env in
-       let hash_typedcl = Env.find_hash_type path env in
        [
          Sig_class (id, desc_class, Trec_not, Exported);
          Sig_class_type (id, desc_cltype, Trec_not, Exported);
          Sig_type (id, typedcl, Trec_not, Exported);
-         Sig_type (id, hash_typedcl, Trec_not, Exported);
        ]
     )
     "Print the signature of the corresponding class."
@@ -587,13 +476,11 @@ let () =
 let () =
   reg_show_prim "show_class_type"
     (fun env loc id lid ->
-       let path, desc = Env.lookup_cltype ~loc lid env in
+       let _path, desc = Env.lookup_cltype ~loc lid env in
        let _path, typedcl = Env.lookup_type ~loc lid env in
-       let hash_typedcl = Env.find_hash_type path env in
        [
          Sig_class_type (id, desc, Trec_not, Exported);
          Sig_type (id, typedcl, Trec_not, Exported);
-         Sig_type (id, hash_typedcl, Trec_not, Exported);
        ]
     )
     "Print the signature of the corresponding class type."
@@ -631,6 +518,13 @@ let _ = add_directive "print_length"
     }
 
 (* Set various compiler flags *)
+
+let _ = add_directive "debug"
+    (Directive_bool(fun b -> Clflags.debug := b))
+    {
+      section = section_options;
+      doc = "Choose whether to generate debugging events.";
+    }
 
 let _ = add_directive "labels"
     (Directive_bool(fun b -> Clflags.classic := not b))

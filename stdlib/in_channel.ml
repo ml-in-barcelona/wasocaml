@@ -68,10 +68,32 @@ let input_line ic =
 
 let input = Stdlib.input
 
+external unsafe_input_bigarray :
+  t -> _ Bigarray.Array1.t -> int -> int -> int
+  = "caml_ml_input_bigarray"
+
+let input_bigarray ic buf ofs len =
+  if ofs < 0 || len < 0 || ofs > Bigarray.Array1.dim buf - len
+  then invalid_arg "input_bigarray"
+  else unsafe_input_bigarray ic buf ofs len
+
 let really_input ic buf pos len =
   match Stdlib.really_input ic buf pos len with
   | () -> Some ()
   | exception End_of_file -> None
+
+let rec unsafe_really_input_bigarray ic buf ofs len =
+  if len <= 0 then Some () else begin
+    let r = unsafe_input_bigarray ic buf ofs len in
+    if r = 0
+    then None
+    else unsafe_really_input_bigarray ic buf (ofs + r) (len - r)
+  end
+
+let really_input_bigarray ic buf ofs len =
+  if ofs < 0 || len < 0 || ofs > Bigarray.Array1.dim buf - len
+  then invalid_arg "really_input_bigarray"
+  else unsafe_really_input_bigarray ic buf ofs len
 
 let really_input_string ic len =
   match Stdlib.really_input_string ic len with
@@ -129,7 +151,7 @@ let ensure buf ofs n =
   end
 
 let input_all ic =
-  let chunk_size = 65536 in (* IO_BUFFER_SIZE *)
+  let chunk_size = Sys.io_buffer_size in
   let initial_size =
     try
       Stdlib.in_channel_length ic - Stdlib.pos_in ic
@@ -170,4 +192,18 @@ let input_all ic =
         loop buf (nread + 1)
   end
 
+let [@tail_mod_cons] rec input_lines ic =
+  match Stdlib.input_line ic with
+  | line -> line :: input_lines ic
+  | exception End_of_file -> []
+
+let rec fold_lines f accu ic =
+  match Stdlib.input_line ic with
+  | line -> fold_lines f (f accu line) ic
+  | exception End_of_file -> accu
+
 let set_binary_mode = Stdlib.set_binary_mode_in
+
+external is_binary_mode : in_channel -> bool = "caml_ml_is_binary_mode"
+
+external isatty : t -> bool = "caml_sys_isatty"

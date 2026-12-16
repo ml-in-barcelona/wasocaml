@@ -701,7 +701,7 @@ module Conv = struct
         (fun (repr : Primitive.native_repr) ->
             match repr with
             | Unboxed_float | Unboxed_integer _ -> true
-            | Same_as_ocaml_repr | Untagged_int -> false )
+            | Same_as_ocaml_repr | Untagged_immediate -> false )
         prim_native_repr_args
     | _ -> false
 
@@ -851,7 +851,7 @@ module Conv = struct
       | Unboxed_integer Pnativeint -> I32
       | Unboxed_integer Pint32 -> I32
       | Unboxed_integer Pint64 -> I64
-      | Untagged_int -> I32
+      | Untagged_immediate -> I32
     in
     let params = List.map repr_type descr.prim_native_repr_args in
     let results = [ repr_type descr.prim_native_repr_res ] in
@@ -979,14 +979,14 @@ module Conv = struct
       | Same_as_ocaml_repr -> arg
       | Unboxed_float -> unbox_float arg
       | Unboxed_integer kind -> WBint.unbox kind arg
-      | Untagged_int -> WInt.untag arg
+      | Untagged_immediate -> WInt.untag arg
     in
     let box_result (t : Primitive.native_repr) res =
       match t with
       | Same_as_ocaml_repr -> res
       | Unboxed_float -> box_float res
       | Unboxed_integer kind -> WBint.box kind res
-      | Untagged_int -> WInt.tag res
+      | Untagged_immediate -> WInt.tag res
     in
     let func_typ = c_import_type_var descr in
     State.add_c_import descr;
@@ -1006,7 +1006,7 @@ module Conv = struct
         | Same_as_ocaml_repr -> ref_eq
         | Unboxed_float -> F64
         | Unboxed_integer Pint64 -> I64
-        | Unboxed_integer (Pint32 | Pnativeint) | Untagged_int -> I32
+        | Unboxed_integer (Pint32 | Pnativeint) | Untagged_immediate -> I32
       in
       check_pending_exception env.current_exception_handler ~typ call box_result
     else box_result call
@@ -1014,62 +1014,6 @@ module Conv = struct
   let c_prim env ~alloc name args =
     let arity = List.length args in
     ccall env (Primitive.simple ~name ~arity ~alloc) args
-
-  type rec_shape =
-    | Rec_block of { tag : int; size : int }
-    | Rec_array of int
-    | Rec_float_array of int
-    | Rec_set of Flambda.set_of_closures
-    | Rec_closure of Flambda.set_of_closures * Closure_id.t
-
-  let rec rec_shape shapes (expr : Flambda.t) : rec_shape option =
-    match expr with
-    | Var var -> Variable.Map.find_opt var shapes
-    | Let { var; defining_expr; body; _ } ->
-      rec_shape (add_rec_shape shapes (var, defining_expr)) body
-    | Let_mutable { body; _ } -> rec_shape shapes body
-    | Let_rec (bindings, body) ->
-      rec_shape (List.fold_left add_rec_shape shapes bindings) body
-    | Apply _ | Send _ | Assign _ | If_then_else _ | Switch _ | String_switch _
-    | Static_raise _ | Static_catch _ | Try_with _ | While _ | For _
-    | Proved_unreachable ->
-      None
-
-  and add_rec_shape shapes (var, named) =
-    match rec_shape_named shapes named with
-    | None -> shapes
-    | Some shape -> Variable.Map.add var shape shapes
-
-  and rec_shape_named shapes (named : Flambda.named) : rec_shape option =
-    let closure_of var closure_id =
-      match Variable.Map.find_opt var shapes with
-      | Some (Rec_set set | Rec_closure (set, _)) ->
-        Some (Rec_closure (set, closure_id))
-      | Some (Rec_block _ | Rec_array _ | Rec_float_array _) | None -> None
-    in
-    match named with
-    | Expr expr -> rec_shape shapes expr
-    | Set_of_closures set -> Some (Rec_set set)
-    | Project_closure { set_of_closures; closure_id } ->
-      closure_of set_of_closures closure_id
-    | Move_within_set_of_closures { closure; move_to; _ } ->
-      closure_of closure move_to
-    | Prim (Pmakeblock (tag, _, _), args, _) ->
-      Some (Rec_block { tag; size = List.length args })
-    | Prim (Pmakearray ((Paddrarray | Pintarray), _), args, _) ->
-      Some (Rec_array (List.length args))
-    | Prim (Pmakearray (Pfloatarray, _), args, _) ->
-      Some (Rec_float_array (List.length args))
-    | Prim (Pduprecord (repr, size), _, _) -> (
-        match repr with
-        | Record_regular -> Some (Rec_block { tag = 0; size })
-        | Record_inlined tag -> Some (Rec_block { tag; size })
-        | Record_extension _ -> Some (Rec_block { tag = 0; size = size + 1 })
-        | Record_float -> Some (Rec_float_array size)
-        | Record_unboxed _ -> None )
-    | Prim _ | Symbol _ | Const _ | Allocated_const _ | Read_mutable _
-    | Read_symbol_field _ | Project_var _ ->
-      None
 
   let loop_functions : Decl.t list ref = ref []
 
@@ -1120,12 +1064,12 @@ module Conv = struct
       let body = conv_body env body effects in
       decls @ body
     | Initialize_symbol (symbol, tag, fields, body) ->
-      let decl, effect = conv_initialize_symbol env symbol tag fields in
-      decl :: conv_body env body (effect @ effects)
+      let decl, initialize = conv_initialize_symbol env symbol tag fields in
+      decl :: conv_body env body (initialize @ effects)
     | Effect (expr, body) ->
       let expr_env = empty_env ~top_env:env in
-      let effect : Expr.t = conv_expr ~tail:false expr_env expr in
-      conv_body env body (drop effect :: effects)
+      let initialize : Expr.t = conv_expr ~tail:false expr_env expr in
+      conv_body env body (drop initialize :: effects)
     | End _end_symbol ->
       (* TODO clean *)
       let not_really_start : Func_id.t = Runtime "not_really_start" in
@@ -1189,11 +1133,11 @@ module Conv = struct
     in
     let size = List.length fields in
     State.add_block_size size;
-    let effect (field, expr) : Expr.no_value_expression =
+    let initialize (field, expr) : Expr.no_value_expression =
       Block.set_field ~cast:true ~field ~block:(WSymbol.get symbol) expr
     in
-    let effect = List.map effect !fields_to_update in
-    (decl, effect @ fill)
+    let initialize = List.map initialize !fields_to_update in
+    (decl, initialize @ fill)
 
   and conv_symbol ~symbols_being_bound symbol
       (const : Flambda.constant_defining_value) :
@@ -1453,9 +1397,13 @@ module Conv = struct
       If_then_else { cond; if_expr; else_expr }
     | Static_catch (id, params, body, handler) ->
       let body_env, cont = bind_catch env id in
-      let handler_env = List.fold_left bind_var env params in
+      let handler_env =
+        List.fold_left (fun env (v, _kind) -> bind_var env v) env params
+      in
       let params =
-        List.map (fun v -> (Some (Expr.Local.var_of_var v), ref_eq)) params
+        List.map
+          (fun (v, _kind) -> (Some (Expr.Local.var_of_var v), ref_eq))
+          params
       in
       let handler = conv_expr ~tail handler_env handler in
       let body = conv_expr ~tail body_env body in
@@ -1646,7 +1594,6 @@ module Conv = struct
       in
       Exceptions.try_with ~local ~body ~handler
     | Proved_unreachable -> NR Unreachable
-    | Let_rec (bindings, body) -> conv_let_rec ~tail env bindings body
     | Send { kind; meth; obj; args; dbg = _ } ->
       let meth = conv_var env meth in
       let obj = conv_var env obj in
@@ -1808,128 +1755,6 @@ module Conv = struct
                 :: NV_br_if { cond = status_is 1l; if_true = again }
                 :: List.rev_map leave_loop !exits )
         }
-
-  and conv_let_rec ~tail env bindings body : Expr.t =
-    let env = List.fold_left (fun env (var, _) -> bind_var env var) env bindings in
-    let static, dynamic =
-      List.partition_map
-        (fun (var, named) ->
-            match rec_shape_named Variable.Map.empty named with
-            | Some shape -> Either.Left (var, shape, named)
-            | None -> Either.Right (var, named) )
-        bindings
-    in
-    let local var = Expr.Local.var_of_var var in
-    let fill =
-      List.map
-        (fun (var, shape, named) ->
-            rec_fill env shape
-              ~dst:(Expr.Var (V (local var)))
-              ~src:(conv_named ~tail:false env named) )
-        static
-    in
-    let body : Expr.t = Seq (fill, conv_expr ~tail env body) in
-    let body =
-      List.fold_right
-        (fun (var, named) body : Expr.t ->
-            let defining_expr = conv_named ~tail:false env named in
-            Let { var = local var; typ = ref_eq; defining_expr; body } )
-        dynamic body
-    in
-    List.fold_right
-      (fun (var, shape, _) body : Expr.t ->
-          Let
-            { var = local var
-            ; typ = ref_eq
-            ; defining_expr = rec_alloc env shape
-            ; body
-            } )
-      static body
-
-  and rec_alloc env (shape : rec_shape) : Expr.t =
-    let dummies n = List.init n (fun _ -> dummy_value) in
-    match shape with
-    | Rec_block { tag; size } -> Block.make ~tag (dummies size)
-    | Rec_array size -> Array_new_fixed { typ = Array; fields = dummies size }
-    | Rec_float_array size ->
-      Float_block.make (List.init size (fun _ -> Expr.F64 0.))
-    | Rec_set set ->
-      let size = Variable.Map.cardinal set.free_vars in
-      alloc_set_of_closures set ~free_vars:(dummies size)
-    | Rec_closure (set, closure_id) ->
-      Closure.project_closure ~cast:() env.top_env closure_id
-        (rec_alloc env (Rec_set set))
-
-  and rec_fill env (shape : rec_shape) ~dst ~src : Expr.no_value_expression =
-    let copy (typ : Type.Var.t) len : Expr.no_value_expression =
-      Array_copy
-        { typ
-        ; dst = Ref_cast { typ; r = dst }
-        ; dst_offset = 0
-        ; src = Ref_cast { typ; r = src }
-        ; len
-        }
-    in
-    match shape with
-    | Rec_block { tag = 0; size = 0 } -> drop src
-    | Rec_block { tag = _; size } -> copy Gen_block (size + 1)
-    | Rec_array size -> copy Array size
-    | Rec_float_array size -> copy FloatArray size
-    | Rec_set set | Rec_closure (set, _) ->
-      let funs = set.function_decls.funs in
-      let size = Variable.Map.cardinal set.free_vars in
-      let typ, first_field, of_value =
-        if Variable.Map.cardinal funs = 1 then
-          let _, decl = Variable.Map.choose funs in
-          let arity = Flambda_utils.function_arity decl in
-          let typ : Type.Var.t = Closure { arity; fields = size } in
-          (typ, (if arity = 1 then 2 else 3), fun r -> Expr.Ref_cast { typ; r })
-        else
-          let typ : Type.Var.t =
-            Set_of_closures set.function_decls.set_of_closures_id
-          in
-          let of_value r : Expr.t =
-            match shape with
-            | Rec_closure (_, closure_id) ->
-              let arity =
-                (Closure.closure_info env.top_env closure_id).arity
-              in
-              State.add_closure_type ~arity ~fields:1;
-              let closure_typ : Type.Var.t = Closure { arity; fields = 1 } in
-              let field = if arity = 1 then 2 else 3 in
-              Ref_cast
-                { typ
-                ; r =
-                    Unop
-                      ( Struct_get { typ = closure_typ; field }
-                      , Ref_cast { typ = closure_typ; r } )
-                }
-            | _ -> Ref_cast { typ; r }
-          in
-          (typ, Variable.Map.cardinal funs, of_value)
-      in
-      let dst_var = Expr.Local.fresh "rec_dst" in
-      let src_var = Expr.Local.fresh "rec_src" in
-      let copy_field i : Expr.no_value_expression =
-        let field = first_field + i in
-        NV_binop
-          ( Struct_set { typ; field }
-          , ( Var (V dst_var)
-            , Unop (Struct_get { typ; field }, Var (V src_var)) ) )
-      in
-      NV_drop
-        (Let
-            { var = src_var
-            ; typ = Rvar typ
-            ; defining_expr = of_value src
-            ; body =
-                Let
-                  { var = dst_var
-                  ; typ = Rvar typ
-                  ; defining_expr = of_value dst
-                  ; body = Unit (NV_seq (List.init size copy_field))
-                  }
-            } )
 
   and conv_switch ~tail (env : env) (cond : Expr.t) (switch : Flambda.switch) :
     Expr.t =
@@ -2198,7 +2023,8 @@ module Conv = struct
       i31 (I32 0x3F_FFFFl)
     | Pccall descr -> ccall env descr args
     | Pmakeblock (tag, _mut, _shape) -> Block.make ~tag args
-    | Pfield field ->
+    | Pmakelazyblock tag -> Block.make ~tag:(Lambda.tag_of_lazy_tag tag) args
+    | Pfield (field, _, _) ->
       let arg = arg1 args in
       Block.get_field ~field ~cast:true arg
     | Psetfield (field, _kind, _init) ->
@@ -2234,6 +2060,15 @@ module Conv = struct
       Seq
         ([ Float_block.set_field ~field ~block (unbox_float value) ], unit_value)
     | Popaque -> arg1 args
+    | Patomic_load ->
+      let block, field = args2 args in
+      Block.get_computed_field block ~field:(i32 field)
+    | Pdls_get -> runtime_prim "dls_get"
+    | Ppoll -> unit_value
+    | Prunstack | Pperform | Presume | Preperform ->
+      check_pending_exception env.current_exception_handler ~typ:ref_eq
+        (runtime_call "no_effects" [ unit_value ])
+        (fun res -> res)
     | Pisint -> WInt.tag (Unop (Ref_test I31, arg1 args))
     | Pintcomp Ceq -> i31 (Expr.Binop (Ref_eq, args2 args))
     | Pintcomp cop -> begin
@@ -2360,6 +2195,12 @@ module Conv = struct
     | Pbbswap Pint32 -> c_prim env ~alloc:false "caml_int32_bswap" args
     | Pbbswap Pint64 -> c_prim env ~alloc:false "caml_int64_bswap" args
     | Pbbswap Pnativeint -> c_prim env ~alloc:false "caml_nativeint_bswap" args
+    | Pbigarrayref (_, 1, _, _) ->
+      c_prim env ~alloc:true "caml_ba_int64_get" args
+    | Pbigarrayset (_, 1, _, _) ->
+      c_prim env ~alloc:true "caml_ba_int64_set" args
+    | Pbigarraydim 1 ->
+      c_prim env ~alloc:true "caml_ba_dim" (args @ [ unit_value ])
     | Pbigarrayref _ | Pbigarrayset _ | Pbigarraydim _ | Pbigstring_load _
     | Pbigstring_set _ | Pint_as_pointer ->
       unimplemented
@@ -2592,7 +2433,7 @@ module Conv = struct
       | Unboxed_integer Pnativeint -> Type.I32
       | Unboxed_integer Pint32 -> Type.I32
       | Unboxed_integer Pint64 -> Type.I64
-      | Untagged_int -> Type.I32
+      | Untagged_immediate -> Type.I32
     in
     let params = List.map repr_type descr.prim_native_repr_args in
     let result = [ repr_type descr.prim_native_repr_res ] in

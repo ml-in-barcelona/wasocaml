@@ -1,5 +1,4 @@
-(* TEST
-*)
+(* TEST *)
 
 let (!?) = List.to_seq
 let (!!) = List.of_seq
@@ -17,6 +16,16 @@ let () =
     ([2;4] =
       (List.to_seq [1;2;3;4;5]
       |> Seq.filter (fun x -> x mod 2 = 0)
+     |> List.of_seq));
+  ()
+;;
+
+(* filteri *)
+let () =
+  assert
+    ([5;4] =
+      (List.to_seq [5;4;3;2;1;]
+      |> Seq.filteri (fun i _ -> i < 2)
      |> List.of_seq));
   ()
 ;;
@@ -246,6 +255,31 @@ let () =
           = (List.of_seq s |> List.sort compare));
   ()
 
+(* [find_index] *)
+let () =
+  assert (Seq.find_index (fun x -> x=1) !?[] = None);
+  let xs = !?[1;2;3;4;5] in
+  assert (Seq.find_index (fun x -> x=1) xs = Some 0);
+  assert (Seq.find_index (fun x -> x=3) xs = Some 2);
+  assert (Seq.find_index (fun x -> x=5) xs = Some 4);
+  assert (Seq.find_index (fun x -> x=6) xs = None);
+  ()
+
+(* [find_mapi] *)
+let () =
+  assert (Seq.find_mapi
+    (fun i x -> if x+i=3 then Some(i, x) else None) !?[] = None);
+  let xs = !?[3;3;3;42;42] in
+  assert (Seq.find_mapi
+    (fun i x -> if x+i=3 then Some(i, x) else None) xs = Some (0, 3));
+  assert (Seq.find_mapi
+    (fun i x -> if x+i=4 then Some(i, x) else None) xs = Some (1, 3));
+  assert (Seq.find_mapi
+    (fun i x -> if x+i=5 then Some(i, x) else None) xs = Some (2, 3));
+  assert (Seq.find_mapi
+    (fun i x -> if x+i=7 then Some(i, x) else None) xs = None);
+  ()
+
 (* Auxiliary definitions of 2d matrices. *)
 let square n f =
   Seq.(init n (fun i -> init n (fun j -> f i j)))
@@ -285,5 +319,15 @@ let () =
   (* Check the first column of the transposed matrix. *)
   assert (!!(Seq.(take 3 (map head matrix))) = [(0, 0); (0, 1); (0, 2)]);
   ()
+
+(* delay *)
+let () =
+  let do_not_force_too_much =
+    Seq.cons
+      (Seq.return ())
+      (Seq.delay @@ fun () -> Seq.return (assert false)) in
+  match Seq.concat do_not_force_too_much () with
+  | Seq.Nil -> assert false
+  | Seq.Cons ((), seq) -> ignore seq
 
 let () = print_endline "OK";;
