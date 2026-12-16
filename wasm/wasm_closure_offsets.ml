@@ -52,7 +52,8 @@ let primitive_can_raise (prim : Clambda_primitives.primitive) =
   match prim with
   | Praise _ | Parrayrefs _ | Parraysets _ | Pbytesrefs | Pstringrefs
   | Pbytessets | Pstring_load _ | Pbytes_load _ | Pbytes_set _ | Prunstack
-  | Pperform | Presume | Preperform | Pbigarrayref _ | Pbigarrayset _ ->
+  | Pperform | Presume | Preperform | Pbigarrayref _ | Pbigarrayset _
+  | Pbigarraydim _ ->
     true
   | Pccall { prim_alloc; _ } -> prim_alloc
   | _ -> false

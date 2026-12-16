@@ -109,7 +109,8 @@
 
   (global $unit (ref eq) (ref.i31 (i32.const 0)))
   (global $max_array_length i32 (i32.const 134217723))
-  (global $max_string_length i32 (i32.const 1073741799))
+  (global $max_floatarray_length i32 (i32.const 67108861))
+  (global $max_string_length i32 (i32.const 536870891))
 
   (func $int (param $v (ref eq)) (result i32)
     (i31.get_s (ref.cast (ref i31) (local.get $v))))
@@ -1845,7 +1846,11 @@
     (result (ref eq))
     (local $len i32)
     (local.set $len (call $int (local.get $size)))
-    (if (i32.gt_u (local.get $len) (global.get $max_array_length))
+    (if
+      (i32.gt_u (local.get $len)
+        (select (global.get $max_floatarray_length)
+          (global.get $max_array_length)
+          (ref.test (ref $Float) (local.get $v))))
       (then
         (return_call $caml_invalid_argument
           (array.new_data $String $make_array (i32.const 0) (i32.const 10)))))
@@ -1863,7 +1868,9 @@
   (func (export "caml_array_create_float") (export "caml_make_float_vect")
     (export "caml_floatarray_create")
     (param $size (ref eq)) (result (ref eq))
-    (if (i32.gt_u (call $int (local.get $size)) (global.get $max_array_length))
+    (if
+      (i32.gt_u (call $int (local.get $size))
+        (global.get $max_floatarray_length))
       (then
         (return_call $caml_invalid_argument
           (array.new_data $String $create_floatarray
@@ -1913,6 +1920,13 @@
                 (i32.ne (local.get $size) (i32.const 0)))))
           (local.set $l (call $field (local.get $l) (i32.const 1)))
           (br $next))))
+    (if
+      (i32.and (local.get $float)
+        (i32.gt_u (local.get $len) (global.get $max_floatarray_length)))
+      (then
+        (return_call $caml_invalid_argument
+          (array.new_data $String $array_concat
+            (i32.const 0) (i32.const 12)))))
     (local.set $r (call $new_array (local.get $float) (local.get $len)))
     (local.set $l (local.get $arrays))
     (local.set $len (i32.const 0))
@@ -1963,7 +1977,7 @@
     (result (ref eq))
     (if (i32.eqz (local.get $size))
       (then (return_call $new_array (i32.const 1) (i32.const 0))))
-    (if (i32.gt_u (local.get $size) (global.get $max_array_length))
+    (if (i32.gt_u (local.get $size) (global.get $max_floatarray_length))
       (then
         (return_call $caml_invalid_argument
           (array.new_data $String $make_array (i32.const 0) (i32.const 10)))))

@@ -18,6 +18,12 @@ Wasocaml
 - Support effects in Wasm, with JavaScript promise integration.
   (David Sancho Moreno)
 
+- Fix a crash of the compiler on functions that return the length of a
+  Bigarray. `Sys.max_array_length` and similar limits match the Wasm runtime,
+  so buffers can grow past 16 MB, and creating longer values raises an
+  exception.
+  (David Sancho Moreno)
+
 OCaml 5.5.2
 -----------
 
