@@ -89,6 +89,12 @@ type atom =
   | F64
   | Rvar of Var.t
 
+let unboxed : Var.t -> atom = function
+  | I31 | Int32 | Nativeint -> I32
+  | Int64 -> I64
+  | Float -> F64
+  | typ -> Misc.fatal_errorf "%a has no unboxed form" Var.print typ
+
 type descr =
   | Struct of
       { sub : Var.t option

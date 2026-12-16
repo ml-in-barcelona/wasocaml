@@ -146,6 +146,7 @@
    wident
    wexpr
    wmodule
+   wunbox
    wat
    block_repr
    emit_wat

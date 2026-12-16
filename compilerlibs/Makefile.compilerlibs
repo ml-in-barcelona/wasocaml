@@ -145,6 +145,7 @@ WASM_MODULES = \
   wasm/wident.cmo \
   wasm/wexpr.cmo \
   wasm/wmodule.cmo \
+  wasm/wunbox.cmo \
   wasm/wat.cmo \
   wasm/block_repr.cmo \
   wasm/emit_wat.cmo \

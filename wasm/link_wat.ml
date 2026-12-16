@@ -169,10 +169,10 @@ let report_error ppf = function
   | Command_failed (tool, 127) ->
     Format.fprintf ppf "Cannot run %s: is Binaryen installed and in the PATH?"
       tool
-  | Command_failed ("wasm-opt", code) ->
+  | Command_failed ((("wasm-opt" | "wasm-dis") as tool), code) ->
     Format.fprintf ppf
-      "Error during Wasm linking: wasm-opt failed (exit code %d).@ Set \
-       WASM_OPT=0 to link without it." code
+      "Error during Wasm linking: %s failed (exit code %d).@ Set WASM_OPT=0 \
+       to link without wasm-opt." tool code
   | Command_failed (tool, code) ->
     Format.fprintf ppf "Error during Wasm linking: %s failed (exit code %d)"
       tool code

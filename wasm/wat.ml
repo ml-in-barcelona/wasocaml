@@ -302,11 +302,13 @@ module C = struct
 
   let field f = node "field" [ node "mut" [ type_atom f ] ]
 
-  let struct_type ~sub fields =
+  let sub_keyword ~final = if final then "sub final" else "sub"
+
+  let struct_type ~final ~sub fields =
     let descr = node "struct" (List.map field fields) in
     match sub with
-    | None -> node "sub" [ descr ]
-    | Some name -> node "sub" [ type_name name; descr ]
+    | None -> node (sub_keyword ~final) [ descr ]
+    | Some name -> node (sub_keyword ~final) [ type_name name; descr ]
 
   let array_type f = node "array" [ node "mut" [ type_atom f ] ]
 
@@ -364,10 +366,10 @@ module C = struct
             handler)
       ]
 
-  let sub name descr =
+  let sub ~final name descr =
     match name with
-    | None -> node "sub" [ descr ]
-    | Some name -> node "sub" [ type_name name; descr ]
+    | None -> node (sub_keyword ~final) [ descr ]
+    | Some name -> node (sub_keyword ~final) [ type_name name; descr ]
 
 
   let rec_ l = node "rec" l

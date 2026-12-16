@@ -247,7 +247,7 @@ module Conv = struct
     ; params : Variable.Set.t
     ; closure_vars : Variable.Set.t
     ; closure_functions : Variable.Set.t
-    ; mutables : Mutable_variable.Set.t
+    ; mutables : Lambda.value_kind Mutable_variable.Map.t
     ; current_function : Closure_id.t option
     ; top_env : top_env
     ; catch : (Expr.t list -> Expr.no_return) Static_exception.Map.t
@@ -261,7 +261,7 @@ module Conv = struct
     ; params = Variable.Set.empty
     ; closure_vars = Variable.Set.empty
     ; closure_functions = Variable.Set.empty
-    ; mutables = Mutable_variable.Set.empty
+    ; mutables = Mutable_variable.Map.empty
     ; current_function = None
     ; top_env
     ; catch = Static_exception.Map.empty
@@ -284,7 +284,7 @@ module Conv = struct
     ; params
     ; closure_vars
     ; closure_functions
-    ; mutables = Mutable_variable.Set.empty
+    ; mutables = Mutable_variable.Map.empty
     ; current_function = Some closure_id
     ; top_env
     ; catch = Static_exception.Map.empty
@@ -667,8 +667,70 @@ module Conv = struct
   let bind_var env var =
     { env with bound_vars = Variable.Set.add var env.bound_vars }
 
-  let bind_mutable_var env var =
-    { env with mutables = Mutable_variable.Set.add var env.mutables }
+  let bind_mutable_var env var kind =
+    { env with mutables = Mutable_variable.Map.add var kind env.mutables }
+
+  let mutable_box (kind : Lambda.value_kind) : Type.Var.t option =
+    match kind with
+    | Pgenval | Pintval -> None
+    | Pfloatval -> Some Float
+    | Pboxedintval t -> Some (WBint.box_type t)
+
+  let takes_unboxed (prim : Clambda_primitives.primitive) =
+    match prim with
+    | Pintoffloat | Pnegfloat | Pabsfloat | Paddfloat | Psubfloat | Pmulfloat
+    | Pdivfloat | Pfloatcomp _ | Psetfloatfield _
+    | Pmakearray (Pfloatarray, _)
+    | Parraysetu Pfloatarray
+    | Parraysets Pfloatarray
+    | Pintofbint _ | Pcvtbint _ | Pnegbint _ | Paddbint _ | Psubbint _
+    | Pmulbint _ | Pdivbint _ | Pmodbint _ | Pandbint _ | Porbint _
+    | Pxorbint _ | Plslbint _ | Plsrbint _ | Pasrbint _ | Pbintcomp _
+    | Pcompare_bints _ ->
+      true
+    | Pccall { prim_native_repr_args; _ } ->
+      List.exists
+        (fun (repr : Primitive.native_repr) ->
+            match repr with
+            | Unboxed_float | Unboxed_integer _ -> true
+            | Same_as_ocaml_repr | Untagged_int -> false )
+        prim_native_repr_args
+    | _ -> false
+
+  let read_unboxed var body =
+    let reads = ref Variable.Set.empty in
+    let unboxed = ref Variable.Set.empty in
+    Flambda_iterators.iter_toplevel
+      (fun (expr : Flambda.t) ->
+          match expr with
+          | Let { var = read; defining_expr = Read_mutable mut_var; _ }
+            when Mutable_variable.equal mut_var var ->
+            reads := Variable.Set.add read !reads
+          | _ -> () )
+      (fun (named : Flambda.named) ->
+          match named with
+          | Prim (prim, args, _) when takes_unboxed prim ->
+            unboxed := Variable.Set.union (Variable.Set.of_list args) !unboxed
+          | _ -> () )
+      body;
+    not (Variable.Set.disjoint !reads !unboxed)
+
+  let mutable_local env var : Local.var * Type.atom =
+    let local = Local.var_of_mut_var var in
+    match mutable_box (Mutable_variable.Map.find var env.mutables) with
+    | None -> (local, ref_eq)
+    | Some boxed -> (Raw { var = local; boxed }, Type.unboxed boxed)
+
+  let read_mutable env var : Expr.t =
+    let value : Expr.t = Var (V (fst (mutable_local env var))) in
+    match mutable_box (Mutable_variable.Map.find var env.mutables) with
+    | None -> value
+    | Some boxed -> Wunbox.box boxed value
+
+  let mutable_value env var value =
+    match mutable_box (Mutable_variable.Map.find var env.mutables) with
+    | None -> value
+    | Some boxed -> Wunbox.unbox boxed value
 
   let conv_var (env : env) (var : Variable.t) : Expr.t =
     begin
@@ -708,7 +770,7 @@ module Conv = struct
 
   let false_value : Expr.t = Unop (I31_new, I32 0l)
 
-  let bool_not e : Expr.t = Binop (Expr.i32_sub, (I32 1l, e))
+  let bool_not e : Expr.t = I_relop (S32, Eq, (e, I32 0l))
 
   let is_true (e : Expr.t) : Expr.t =
     match e with
@@ -1329,15 +1391,20 @@ module Conv = struct
       Let { var = local; typ = ref_eq; defining_expr; body }
     | Var var -> conv_var env var
     | Apply apply -> conv_apply ~tail env apply
-    | Let_mutable { var; initial_value; contents_kind = _; body } ->
-      let local = Expr.Local.var_of_mut_var var in
-      let defining_expr = conv_var env initial_value in
-      let body = conv_expr ~tail (bind_mutable_var env var) body in
-      Let { var = local; typ = ref_eq; defining_expr; body }
-    | Assign { being_assigned; new_value } ->
-      assert (Mutable_variable.Set.mem being_assigned env.mutables);
-      let being_assigned = Expr.Local.var_of_mut_var being_assigned in
-      let new_value = conv_var env new_value in
+    | Let_mutable { var = mut_var; initial_value; contents_kind; body } ->
+      let initial_value = conv_var env initial_value in
+      let kind : Lambda.value_kind =
+        match mutable_box contents_kind with
+        | Some _ when read_unboxed mut_var body -> contents_kind
+        | _ -> Pgenval
+      in
+      let env = bind_mutable_var env mut_var kind in
+      let var, typ = mutable_local env mut_var in
+      let defining_expr = mutable_value env mut_var initial_value in
+      Let { var; typ; defining_expr; body = conv_expr ~tail env body }
+    | Assign { being_assigned = mut_var; new_value } ->
+      let being_assigned, _ = mutable_local env mut_var in
+      let new_value = mutable_value env mut_var (conv_var env new_value) in
       Unit (Assign { being_assigned; new_value })
     | If_then_else (var, if_expr, else_expr) ->
       let cond = is_true (conv_var env var) in
@@ -1406,8 +1473,11 @@ module Conv = struct
         (conv_loop env expr ~counter:None ~constants:[] ~chunk
             ~in_place:(fun () -> loop env ~before_next:NV) )
     | For { bound_var; from_value; to_value; direction; body } ->
-      let counter = Local.fresh "for_counter" in
-      let last = Local.fresh "for_end" in
+      let int31 name : Local.var =
+        Raw { var = Local.fresh name; boxed = I31 }
+      in
+      let counter = int31 "for_counter" in
+      let last = int31 "for_end" in
       let counter' : Expr.t = Var (V counter) in
       let last' : Expr.t = Var (V last) in
       let step : Expr.binop =
@@ -1578,9 +1648,9 @@ module Conv = struct
           | _ -> () )
       loop;
     let outer_mutables vars =
-      List.map Local.var_of_mut_var
-        (Mutable_variable.Set.elements
-            (Mutable_variable.Set.inter env.mutables vars) )
+      Mutable_variable.Set.elements vars
+      |> List.filter (fun var -> Mutable_variable.Map.mem var env.mutables)
+      |> List.map (mutable_local env)
     in
     let free_vars = Flambda.free_variables loop in
     let free_params = Variable.Set.inter free_vars env.params in
@@ -1589,20 +1659,25 @@ module Conv = struct
     let value var = (var, ref_eq) in
     let state =
       List.map i32 (Option.to_list counter)
-      @ List.map value (outer_mutables !assigned)
+      @ outer_mutables !assigned
     in
     let constants =
       List.map i32 constants
-      @ List.map value
-          (outer_mutables (Mutable_variable.Set.diff !read !assigned)
-           @ List.map Local.var_of_var (Variable.Set.elements free_locals) )
+      @ outer_mutables (Mutable_variable.Set.diff !read !assigned)
+      @ List.map
+          (fun var -> value (Local.var_of_var var))
+          (Variable.Set.elements free_locals)
     in
-    let params =
+    let outer_params =
       List.map
         (fun var -> (Param.of_var var, ref_eq))
         (Variable.Set.elements free_params)
-      @ (if env.current_function = None then []
-         else [ (Param.Env, Type.Rvar Type.Var.Env) ])
+      @
+      if env.current_function = None then []
+      else [ (Param.Env, Type.Rvar Type.Var.Env) ]
+    in
+    let params =
+      outer_params
       @ List.map
           (fun (var, typ) -> (Param.Local (Local.var_name var), typ))
           (state @ constants)
@@ -1663,6 +1738,12 @@ module Conv = struct
           ; descr = Decl { params; body = Return (body, results); type_decl = None }
           }
         :: !loop_functions;
+      let args =
+        List.map
+          (fun ((param : Param.t), _) : Expr.t -> Var (Param param))
+          outer_params
+        @ List.map (fun (var, _) : Expr.t -> Var (V var)) (state @ constants)
+      in
       let status = Local.fresh "loop_status" in
       let status_is n : Expr.t = I_relop (S32, Eq, (Var (V status), I32 n)) in
       let again = Block_id.fresh "loop_again" in
@@ -1680,7 +1761,7 @@ module Conv = struct
             NV_seq
               ( Call_multi
                   { func
-                  ; args = List.map (fun (param, _) : Expr.t -> Var (Param param)) params
+                  ; args
                   ; bind = i32 status :: List.map value payload
                   ; assign = List.map fst state
                   }
@@ -1928,7 +2009,7 @@ module Conv = struct
     | Expr e -> conv_expr ~tail env e
     | Read_symbol_field (symbol, field) ->
       Block.get_field ~field ~cast:true (WSymbol.get symbol)
-    | Read_mutable mut_var -> Var (V (Expr.Local.var_of_mut_var mut_var))
+    | Read_mutable mut_var -> read_mutable env mut_var
     | Project_var project_var ->
       let closure = conv_var env project_var.closure in
       Closure.project_var ~cast:() env.top_env project_var.closure_id
@@ -1988,6 +2069,11 @@ module Conv = struct
     let array_get (kind : Lambda.array_kind) ~check_bounds otherwise =
       let array, index = args2 args in
       let typ = array_type kind in
+      let otherwise =
+        match kind with
+        | Pfloatarray -> box_float (unbox_float otherwise)
+        | Pgenarray | Paddrarray | Pintarray -> otherwise
+      in
       inline_access ~typ ~check_bounds ~array ~index:(i32 index) ~otherwise
         (fun array index ->
           let element : Expr.t = Binop (Array_get typ, (array, index)) in
@@ -2795,7 +2881,45 @@ module ToWasm = struct
 
   let conv_frelop nn op a1 a2 = Cst.node (frelop_name nn op) [ a1; a2 ]
 
-  let group e = match e with [ v ] -> v | _ -> C.group_block [ ref_eq ] e
+  let group ~typ e = match e with [ v ] -> v | _ -> C.group_block [ typ ] e
+
+  let int_type (size : Expr.nn) : Type.atom =
+    match size with S32 -> I32 | S64 -> I64
+
+  let num_type (n : Expr.num_type) : Type.atom =
+    match n with I size -> int_type size | F _ -> F64
+
+  let element_type (typ : Type.Var.t) : Type.atom =
+    match typ with FloatArray -> F64 | String -> I32 | _ -> ref_eq
+
+  let operand_type (op : Expr.unop) : Type.atom =
+    match op with
+    | I31_new | I64_extend_i32 _ -> I32
+    | I32_wrap_i64 -> I64
+    | Convert { from_type; _ } -> int_type from_type
+    | Reinterpret { from_type; _ } -> num_type from_type
+    | Trunc_sat _ | Abs_float | Neg_float -> F64
+    | I31_get_s | Struct_get _ | Struct_get_packed _ | Ref_cast_i31
+    | Ref_test _ | Array_len _ ->
+      ref_eq
+
+  let argument_types (typ : Type.Var.t) args : Type.atom list =
+    match typ with
+    | C_import_func { params; _ } ->
+      List.map
+        (fun (param : Type.Var.C_import_atom.t) : Type.atom ->
+            match param with
+            | I32 -> I32
+            | I64 -> I64
+            | Float -> F64
+            | Val -> ref_eq )
+        params
+    | _ -> List.map (fun _ -> ref_eq) args
+
+  let local_type (var : Expr.Local.var) : Type.atom =
+    match var with Raw { boxed; _ } -> Type.unboxed boxed | _ -> ref_eq
+
+  let block_types : (Block_id.t, Type.atom list) Hashtbl.t = Hashtbl.create 64
 
   let rec ends_with_if (expr : Expr.t) =
     match expr with
@@ -2803,42 +2927,71 @@ module ToWasm = struct
     | Let { body; _ } | Let2 { body; _ } | Seq (_, body) -> ends_with_if body
     | _ -> false
 
-  let rec conv_expr ?if_chain (expr : Expr.t) : Cst.t list =
+  let rec conv_expr ?(typ = ref_eq) ?if_chain (expr : Expr.t) : Cst.t list =
     match expr with
     | Var v -> [ C.local_get v ]
     | Binop (op, (arg1, arg2)) ->
-      [ conv_binop op [ conv_expr_group arg1; conv_expr_group arg2 ] ]
+      let typ1, typ2 =
+        match op with
+        | I_binop (_, size) -> (int_type size, int_type size)
+        | F_binop _ -> (Type.F64, Type.F64)
+        | Ref_eq -> (ref_eq, ref_eq)
+        | Array_get _ | Array_get_packed _ -> (ref_eq, Type.I32)
+      in
+      [ conv_binop op
+          [ conv_expr_group ~typ:typ1 arg1; conv_expr_group ~typ:typ2 arg2 ]
+      ]
     | I_relop (nn, op, (arg1, arg2)) ->
-      [ conv_irelop nn op (conv_expr_group arg1) (conv_expr_group arg2) ]
+      let typ = int_type nn in
+      [ conv_irelop nn op (conv_expr_group ~typ arg1)
+          (conv_expr_group ~typ arg2)
+      ]
     | F_relop (nn, op, (arg1, arg2)) ->
-      [ conv_frelop nn op (conv_expr_group arg1) (conv_expr_group arg2) ]
-    | Unop (op, arg) -> [ conv_unop op (conv_expr_group arg) ]
-    | Let { var; typ = _; defining_expr; body } ->
-      C.local_set (Expr.Local.V var) (conv_expr_group defining_expr)
-      :: conv_expr ?if_chain body
+      let typ = Type.F64 in
+      [ conv_frelop nn op (conv_expr_group ~typ arg1)
+          (conv_expr_group ~typ arg2)
+      ]
+    | Unop (op, arg) ->
+      [ conv_unop op (conv_expr_group ~typ:(operand_type op) arg) ]
+    | Let { var; typ = var_typ; defining_expr; body } ->
+      C.local_set (Expr.Local.V var) (conv_expr_group ~typ:var_typ defining_expr)
+      :: conv_expr ~typ ?if_chain body
     | Let2 { var1; typ1 = _; var2; typ2 = _; defining_expr; body } ->
       C.local_set (Expr.Local.V var1)
         (C.local_set (Expr.Local.V var2)
             (conv_expr_group defining_expr))
-      :: conv_expr ?if_chain body
+      :: conv_expr ~typ ?if_chain body
     | I32 i -> [ C.i32 i ]
     | I64 i -> [ C.i64 i ]
     | F64 f -> [ C.f64 f ]
     | Struct_new (typ, fields) ->
-      let fields = List.map conv_expr_group fields in
+      let field_typ =
+        match typ with
+        | Float | Int32 | Int64 | Nativeint -> Type.unboxed typ
+        | _ -> ref_eq
+      in
+      let fields = List.map (conv_expr_group ~typ:field_typ) fields in
       [ C.struct_new_canon typ fields ]
     | Array_new_fixed { typ; fields } ->
       let size = List.length fields in
-      let fields = List.map conv_expr_group fields in
+      let fields =
+        List.map (conv_expr_group ~typ:(element_type typ)) fields
+      in
       [ C.array_new_canon_fixed typ size fields ]
     | Array_new { typ; init; len } ->
-      [ C.array_new typ ~init:(conv_expr_group init) ~len ]
+      [ C.array_new typ ~init:(conv_expr_group ~typ:(element_type typ) init) ~len ]
     | Ref_func fid -> [ C.ref_func fid ]
     | Call_ref { typ; args; func; tail } ->
-      let args = List.map conv_expr_group args @ [ conv_expr_group func ] in
+      let args =
+        List.map (fun arg -> conv_expr_group arg) (args @ [ func ])
+      in
       if tail then [ C.return_call_ref typ args ] else [ C.call_ref typ args ]
-    | Call { typ = _; args; func; tail } ->
-      let args = List.map conv_expr_group args in
+    | Call { typ; args; func; tail } ->
+      let args =
+        List.map2
+          (fun typ arg -> conv_expr_group ~typ arg)
+          (argument_types typ args) args
+      in
       if tail then
         (* TODO do something about C calls that does not return exceptions ? *)
         [ C.return_call func args ]
@@ -2847,30 +3000,31 @@ module ToWasm = struct
     | Global_get g -> [ C.global_get g ]
     | Seq (effects, last) ->
       let effects = List.map conv_no_value effects in
-      let last = conv_expr ?if_chain last in
+      let last = conv_expr ~typ ?if_chain last in
       List.flatten effects @ last
     | If_then_else { cond; if_expr; else_expr } -> begin
         match if_chain with
         | Some cont ->
-          C.if_then_else [] (conv_expr_group cond)
-            [ C.br cont [ conv_expr_group if_expr ] ]
+          C.if_then_else [] (conv_cond cond)
+            [ C.br cont [ conv_expr_group ~typ if_expr ] ]
             []
-          :: conv_expr ~if_chain:cont else_expr
+          :: conv_expr ~typ ~if_chain:cont else_expr
         | None when ends_with_if else_expr ->
           let cont = Block_id.fresh "if_chain" in
-          [ C.block cont [ ref_eq ] (conv_expr ~if_chain:cont expr) ]
+          [ C.block cont [ typ ] (conv_expr ~typ ~if_chain:cont expr) ]
         | None ->
-          [ C.if_then_else [ ref_eq ] (conv_expr_group cond)
-              (conv_expr if_expr) (conv_expr else_expr)
+          [ C.if_then_else [ typ ] (conv_cond cond) (conv_expr ~typ if_expr)
+              (conv_expr ~typ else_expr)
           ]
       end
     | Let_cont { cont; params; handler; body } -> begin
         let result_types = List.map snd params in
+        Hashtbl.replace block_types cont result_types;
         let fallthrough = Block_id.not_id cont in
         let body =
-          C.block cont result_types [ C.br fallthrough [ conv_expr_group body ] ]
+          C.block cont result_types [ C.br fallthrough [ conv_expr_group ~typ body ] ]
         in
-        let handler_expr = conv_expr handler in
+        let handler_expr = conv_expr ~typ handler in
         let handler =
           List.map
             (fun (var, _typ) ->
@@ -2880,14 +3034,14 @@ module ToWasm = struct
             (List.rev params)
           @ handler_expr
         in
-        [ C.block fallthrough [ ref_eq ] (body :: handler) ]
+        [ C.block fallthrough [ typ ] (body :: handler) ]
       end
     | Br_if { cond; if_true; if_else } ->
-      [ C.br_if if_true (conv_expr_group cond) ] @ conv_expr if_else
+      [ C.br_if if_true (conv_cond cond) ] @ conv_expr ~typ if_else
     | Br_on_cast_fail { typ; r; if_fail } ->
       [ C.br_on_cast_fail if_fail typ (conv_expr_group r) ]
     | Br_table { cond; cases; default } ->
-      [ C.br_table (conv_expr_group cond) (cases @ [ default ]) ]
+      [ C.br_table (conv_cond cond) (cases @ [ default ]) ]
     | Try { body; handler; result_typ; param = local, typ } ->
       let body = conv_expr body in
       let handler = C.local_set (V local) (C.pop typ) :: conv_expr handler in
@@ -2895,7 +3049,9 @@ module ToWasm = struct
     | Unit e -> conv_no_value e @ [ unit ]
     | NR nr -> conv_no_return nr
 
-  and conv_expr_group e = group (conv_expr e)
+  and conv_expr_group ?(typ = ref_eq) e = group ~typ (conv_expr ~typ e)
+
+  and conv_cond e = conv_expr_group ~typ:Type.I32 e
 
   and conv_no_value (nv : Expr.no_value_expression) =
     match nv with
@@ -2904,12 +3060,14 @@ module ToWasm = struct
       List.flatten effects
     | NV_drop e -> [ C.drop (conv_expr_group e) ]
     | Assign { being_assigned; new_value } ->
-      [ C.local_set (Expr.Local.V being_assigned) (conv_expr_group new_value) ]
+      [ C.local_set (Expr.Local.V being_assigned)
+          (conv_expr_group ~typ:(local_type being_assigned) new_value)
+      ]
     | Array_set { typ; array; field; value } ->
       [ C.array_set typ
           [ conv_expr_group array
-          ; conv_expr_group field
-          ; conv_expr_group value
+          ; conv_cond field
+          ; conv_expr_group ~typ:(element_type typ) value
           ]
       ]
     | Array_copy { typ; dst; dst_offset; src; len } ->
@@ -2921,18 +3079,18 @@ module ToWasm = struct
       conv_nv_binop op (conv_expr_group arg1) (conv_expr_group arg2)
     | Loop { cont; body } -> [ C.loop cont [] (conv_no_value body) ]
     | NV_if_then_else { cond; if_expr; else_expr } ->
-      [ C.if_then_else [] (conv_expr_group cond) (conv_no_value if_expr)
+      [ C.if_then_else [] (conv_cond cond) (conv_no_value if_expr)
           (conv_no_value else_expr)
       ]
-    | NV_br_if { cond; if_true } -> [ C.br_if if_true (conv_expr_group cond) ]
+    | NV_br_if { cond; if_true } -> [ C.br_if if_true (conv_cond cond) ]
     | NV -> []
     | Call_multi { func; args; bind; assign } ->
-      C.call func (List.map conv_expr_group args)
+      C.call func (List.map (fun arg -> conv_expr_group arg) args)
       :: List.rev_map
            (fun var -> C.local_set' (Expr.Local.V var))
            (List.map fst bind @ assign)
     | NV_call { typ; args; func; tail } ->
-      let args = List.map conv_expr_group args in
+      let args = List.map (fun arg -> conv_expr_group arg) args in
       if tail then
         (* This should be
            {[ [ C.return_call func args ] ]}
@@ -2949,7 +3107,7 @@ module ToWasm = struct
     | NR_seq (effects, last) ->
       List.concat_map conv_no_value effects @ conv_no_return last
     | NR_br_table { cond; cases; default } ->
-      [ C.br_table (conv_expr_group cond) (cases @ [ default ]) ]
+      [ C.br_table (conv_cond cond) (cases @ [ default ]) ]
     | NR_let_cont { cont; params; handler; body } ->
       let result_types = List.map snd params in
       let body = conv_no_return body in
@@ -2964,12 +3122,20 @@ module ToWasm = struct
       in
       C.block cont result_types body :: handler
     | NR_if_then_else { cond; if_expr; else_expr } ->
-      [ C.if_then_else [] (conv_expr_group cond) (conv_no_return if_expr)
+      [ C.if_then_else [] (conv_cond cond) (conv_no_return if_expr)
           (conv_no_return else_expr)
       ]
     | NR_br { cont; args } ->
-      [ C.br cont [ C.br cont (List.map conv_expr_group args) ] ]
-    | NR_return args -> [ C.return (List.map conv_expr_group args) ]
+      let types =
+        match Hashtbl.find_opt block_types cont with
+        | Some types -> types
+        | None -> List.map (fun _ -> ref_eq) args
+      in
+      let args =
+        List.map2 (fun typ arg -> conv_expr_group ~typ arg) types args
+      in
+      [ C.br cont [ C.br cont args ] ]
+    | NR_return args -> [ C.return (List.map (fun arg -> conv_expr_group arg) args) ]
     | Throw e -> [ C.throw (conv_expr_group e) ]
     | Unreachable -> [ C.unreachable ]
 
@@ -3042,15 +3208,20 @@ module ToWasm = struct
       in
       [ C.declare_func name; func ]
 
-  let conv_type name (descr : Type.descr) =
+  let conv_type (name : Type.Var.t) (descr : Type.descr) =
+    let final =
+      match name with
+      | Env | Gen_closure _ | Gen_block | Block _ -> false
+      | _ -> true
+    in
     match descr with
     | Struct { sub; fields } ->
-      let descr = C.struct_type ~sub fields in
+      let descr = C.struct_type ~final ~sub fields in
       C.type_ name descr
     | Array { sub; fields } ->
       let descr = C.array_type fields in
       let descr =
-        C.sub sub descr
+        C.sub ~final sub descr
       in
       C.type_ name descr
     | Func { params; results } -> C.type_ name (C.func_type params results)
@@ -3108,7 +3279,7 @@ let run (flambda : Flambda.program) =
     imported_closure_types @ local_closure_types
   in
   let functions = Conv.conv_functions ~top_env flambda in
-  let m = closure_types @ m @ functions @ !Conv.loop_functions in
+  let m = Wunbox.module_ (closure_types @ m @ functions @ !Conv.loop_functions) in
   let common = Conv.make_common () in
   let wasm =
     Profile.record_call "ToWasm" (fun () -> ToWasm.conv_module (common @ m))

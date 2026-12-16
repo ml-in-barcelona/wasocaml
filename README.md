@@ -64,7 +64,7 @@ $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
 - Files, standard input, Marshal, Bigarray and signal handlers are not supported. Their functions raise an exception, and direct Bigarray accesses stop the program.
 - Programs that need their own C code, Unix or threads do not link, and neither do programs built with `-pack`. Use `WASM=0` to build them as native code only.
 - Stack overflow ends the program and cannot be caught. Deep recursion, as in `wasm/test/kb.ml`, needs more stack than a browser gives by default.
-- The npm build of `wasm-opt` can run out of stack on a function with more than about 600 variables. Set `WASM_OPT=0` to link such a program.
+- The npm build of `wasm-opt` can run out of stack on a function with a chain of more than about 300 definitions that use each other. Set `WASM_OPT=0` to link such a program.
 - Weak references and ephemerons keep their values alive, and finalisers never run.
 - `1. ** nan` is `1.`, where native code gives `nan`.
 - Some float functions differ from native code in the last digits, by at most 4 units in the last place in our samples. `%f`, `%e` and `%g` print `nan` without a sign.

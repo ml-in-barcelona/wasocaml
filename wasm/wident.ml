@@ -140,12 +140,16 @@ module Local = struct
     | Set_of_closures of Set_of_closures_id.t
     | Mutable of Mutable_variable.t
     | Fresh of string * int
+    | Raw of
+        { var : var
+        ; boxed : Wtype.Var.t
+        }
     | Partial_closure
     | Closure
     | Indirec_call_closure of { arity : int }
     | Block_result of Block_id.t
 
-  let var_name = function
+  let rec var_name = function
     | Variable v ->
       let name, id = Variable.unique_name_id v in
       Format.asprintf "%s_%i" name id
@@ -154,6 +158,7 @@ module Local = struct
       let name, id = Mutable_variable.unique_name_id v in
       Format.asprintf "%s@%i" name id
     | Fresh (name, n) -> Format.asprintf "%s#%i" name n
+    | Raw { var; _ } -> var_name var ^ "!raw"
     | Partial_closure -> "Partial_closure"
     | Closure -> "Closure"
     | Indirec_call_closure { arity } ->

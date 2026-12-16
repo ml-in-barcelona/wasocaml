@@ -1,11 +1,11 @@
 (module
-  (type $Float (sub (struct (field (mut f64)))))
-  (type $Int32 (sub (struct (field (mut i32)))))
-  (type $Int64 (sub (struct (field (mut i64)))))
-  (type $String (sub (array (mut i8))))
-  (type $FloatArray (sub (array (mut f64))))
+  (type $Float (sub final (struct (field (mut f64)))))
+  (type $Int32 (sub final (struct (field (mut i32)))))
+  (type $Int64 (sub final (struct (field (mut i64)))))
+  (type $String (sub final (array (mut i8))))
+  (type $FloatArray (sub final (array (mut f64))))
   (type $Gen_block (sub (array (mut (ref eq)))))
-  (type $Array (sub $Gen_block (array (mut (ref eq)))))
+  (type $Array (sub final $Gen_block (array (mut (ref eq)))))
   (rec
     (type $Func_1 (func (param (ref eq) (ref $Env)) (result i32 (ref eq))))
     (type $Env (sub (struct (field (mut i8)) (field (mut (ref $Func_1)))))))
