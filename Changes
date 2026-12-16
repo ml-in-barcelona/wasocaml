@@ -10,6 +10,9 @@ Wasocaml
   exception in Wasm. Add tests from Melange.
   (David Sancho Moreno)
 
+- Add `WASM=only`, which builds Wasm without native code.
+  (David Sancho Moreno)
+
 - Support effects in Wasm, with JavaScript promise integration.
   (David Sancho Moreno)
 

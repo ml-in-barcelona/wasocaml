@@ -48,6 +48,10 @@ endif
 
 OC_OCAMLDEPDIRS = $(VPATH)
 
+ifeq "$(WASM)" "only"
+$(error The compiler needs native code: build it without WASM=only)
+endif
+
 wasm/%: OC_COMMON_COMPFLAGS += -w -70
 
 # This list is passed to expunge, which accepts both uncapitalized and

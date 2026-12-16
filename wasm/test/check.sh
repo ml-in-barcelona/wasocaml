@@ -4,7 +4,8 @@ set -u
 
 usage() {
   echo "usage: $0 [-o OCAMLOPT] [-n NODE] [-d OUTDIR] [-j JOBS] [FILE.ml | DIR ...]"
-  echo "Compiles each file, then compares the Wasm program with the native one."
+  echo "Compiles each file, then compares the Wasm program with the native one,"
+  echo "and with the one that WASM=only gives."
   echo "The files of a DIR are compiled separately, then linked."
   echo "OCAMLOPTFLAGS replaces the default flags, -O3."
   exit 2
@@ -72,6 +73,17 @@ check() {
   fi
   if [ ! -s a.out.wasm ]; then
     echo "FAIL $name: no a.out.wasm, see $dir/compile.log"
+    return 1
+  fi
+  rm -rf only
+  mkdir only
+  cp ./*.ml only
+  if ! (cd only && WASM=only compile "$file") > only.log 2>&1; then
+    echo "FAIL $name: compilation with WASM=only failed, see $dir/only.log"
+    return 1
+  fi
+  if ! cmp -s a.out.wasm only/a.out; then
+    echo "FAIL $name: WASM=only gives another program, see $dir/only"
     return 1
   fi
   timeout 300 ./a.out > native.out 2> native.err

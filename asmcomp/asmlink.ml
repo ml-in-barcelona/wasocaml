@@ -31,6 +31,7 @@ type error =
   | Linking_error of int
   | Missing_cmx of filepath * modname
   | Link_error of Linkdeps.error
+  | No_native_code of filepath
 
 exception Error of error
 
@@ -124,7 +125,13 @@ type file =
   | Unit of string * unit_infos * Digest.BLAKE128.t
   | Library of string * library_infos
 
-let object_file_name_of_file = function
+let check_native_code file =
+  if Sys.file_exists file
+  && In_channel.with_open_bin file In_channel.length = 0L then
+    raise (Error (No_native_code file))
+
+let object_file_name_of_file file =
+  let obj_file = match file with
   | Unit (fname, _, _) -> Some (Filename.chop_suffix fname ".cmx" ^ ext_obj)
   | Library (fname, infos) ->
       let obj_file = Filename.chop_suffix fname ".cmxa" ^ ext_lib in
@@ -134,6 +141,9 @@ let object_file_name_of_file = function
          case where a user has manually added things to the .a/.lib file *)
       if infos.lib_units = [] && not (Sys.file_exists obj_file) then None else
       Some obj_file
+  in
+  Option.iter check_native_code obj_file;
+  obj_file
 
 let read_file obj_name =
   let file_name =
@@ -346,6 +356,25 @@ let link_wasm units_tolink output_name =
   in
   Link_wat.link (List.map wasm_contents units_tolink) ~output:output_name
 
+let link_native ~ppf_dump obj_infos units_tolink output_name =
+  let crc_interfaces = extract_crc_interfaces () in
+  Clflags.ccobjs := !Clflags.ccobjs @ !lib_ccobjs;
+  Clflags.all_ccopts := !lib_ccopts @ !Clflags.all_ccopts;
+                                               (* put user's opts first *)
+  let objfiles = List.filter_map object_file_name_of_file obj_infos in
+  let startup =
+    if !Clflags.keep_startup_file || !Emitaux.binary_backend_available
+    then output_name ^ ".startup" ^ ext_asm
+    else Filename.temp_file "camlstartup" ext_asm in
+  let startup_obj = Filename.temp_file "camlstartup" ext_obj in
+  Asmgen.compile_unit ~output_prefix:output_name
+    ~asm_filename:startup ~keep_asm:!Clflags.keep_startup_file
+    ~obj_filename:startup_obj
+    (fun () -> make_startup_file ~ppf_dump units_tolink ~crc_interfaces);
+  Misc.try_finally
+    (fun () -> call_linker objfiles startup_obj output_name)
+    ~always:(fun () -> remove_file startup_obj)
+
 let link ~ppf_dump objfiles output_name =
   Profile.record_call output_name (fun () ->
     let stdlib = "stdlib.cmxa" in
@@ -363,25 +392,11 @@ let link ~ppf_dump objfiles output_name =
     List.iter
       (fun (info, file_name, crc) -> check_consistency file_name info crc)
       units_tolink;
-    let crc_interfaces = extract_crc_interfaces () in
-    Clflags.ccobjs := !Clflags.ccobjs @ !lib_ccobjs;
-    Clflags.all_ccopts := !lib_ccopts @ !Clflags.all_ccopts;
-                                                 (* put user's opts first *)
-    let startup =
-      if !Clflags.keep_startup_file || !Emitaux.binary_backend_available
-      then output_name ^ ".startup" ^ ext_asm
-      else Filename.temp_file "camlstartup" ext_asm in
-    let startup_obj = Filename.temp_file "camlstartup" ext_obj in
-    Asmgen.compile_unit ~output_prefix:output_name
-      ~asm_filename:startup ~keep_asm:!Clflags.keep_startup_file
-      ~obj_filename:startup_obj
-      (fun () -> make_startup_file ~ppf_dump units_tolink ~crc_interfaces);
     Misc.try_finally
       (fun () ->
          if Wstate.enabled then link_wasm units_tolink output_name;
-         call_linker (List.filter_map object_file_name_of_file obj_infos)
-           startup_obj output_name)
-      ~always:(fun () -> remove_file startup_obj)
+         if not Wstate.only then
+           link_native ~ppf_dump obj_infos units_tolink output_name)
       ~exceptionally:(fun () ->
         if Wstate.enabled then Link_wat.remove_outputs output_name)
   )
@@ -430,6 +445,12 @@ let report_error_doc ppf = function
         Location.Doc.quoted_filename filename
         Style.inline_code "-I"
         Style.inline_code (name^".cmx")
+  | No_native_code file ->
+      fprintf ppf
+        "@[<hov>File %a@ is empty,@ so it was compiled with %a.@ \
+         Recompile it to get native code.@]"
+        Location.Doc.quoted_filename file
+        Style.inline_code "WASM=only"
   | Link_error e ->
       Linkdeps.report_error_doc ~print_filename:Location.Doc.filename ppf e
 

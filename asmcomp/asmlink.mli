@@ -27,6 +27,9 @@ val call_linker_shared: string list -> string -> unit
 val reset : unit -> unit
 val check_consistency:
   filepath -> Cmx_format.unit_infos -> Digest.BLAKE128.t -> unit
+val check_native_code: filepath -> unit
+(** Fails if the object file or library comes from [WASM=only]. *)
+
 val extract_crc_interfaces: unit -> crcs
 val extract_crc_implementations: unit -> crcs
 
@@ -39,6 +42,7 @@ type error =
   | Linking_error of int
   | Missing_cmx of filepath * modname
   | Link_error of Linkdeps.error
+  | No_native_code of filepath
 
 exception Error of error
 

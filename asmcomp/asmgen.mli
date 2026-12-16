@@ -33,6 +33,9 @@ val compile_implementation
   -> Lambda.program
   -> unit
 
+(** With [WASM=only], this stands for an object file, a library or a plugin. *)
+val write_empty_file : string -> unit
+
 val compile_implementation_linear :
     Unit_info.t -> unit
 

@@ -84,6 +84,9 @@ let main argv ppf =
           (String.concat "|"
              (P.available_pass_names ~filter:(fun _ -> true) ~native:true))
     end;
+    if Wstate.only && (!make_package || !output_c_object) then
+      Compenv.fatal "Options -pack and -output-obj need native code, \
+                     which WASM=only leaves out";
     if !make_archive then begin
       Compmisc.init_path ();
       let target = Compenv.extract_output !output_name in
@@ -102,7 +105,8 @@ let main argv ppf =
     else if !shared then begin
       Compmisc.init_path ();
       let target = Compenv.extract_output !output_name in
-      Compmisc.with_ppf_dump ~file_prefix:target (fun ppf_dump ->
+      if Wstate.only then Asmgen.write_empty_file target
+      else Compmisc.with_ppf_dump ~file_prefix:target (fun ppf_dump ->
         Asmlink.link_shared ~ppf_dump
           (Compenv.get_objfiles ~with_ocamlparam:false) target);
       Warnings.check_fatal ();

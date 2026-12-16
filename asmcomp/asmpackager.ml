@@ -145,6 +145,7 @@ let make_package_object ~ppf_dump members target coercion ~backend =
       List.map
         (fun m -> Filename.remove_extension m.pm_file ^ Config.ext_obj)
         (List.filter (fun m -> m.pm_kind <> PM_intf) members) in
+    List.iter Asmlink.check_native_code objfiles;
     let exitcode =
       Ccomp.call_linker Ccomp.Partial (Unit_info.Artifact.filename target)
         (objtemp :: objfiles) ""

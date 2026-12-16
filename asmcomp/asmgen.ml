@@ -260,6 +260,9 @@ let end_gen_implementation ?toplevel ~ppf_dump
           !Translmod.primitive_declarations));
   emit_end_assembly ()
 
+let write_empty_file filename =
+  Out_channel.with_open_bin filename (fun _ -> ())
+
 type middle_end =
      backend:(module Backend_intf.S)
   -> prefixname:string
@@ -274,15 +277,21 @@ let asm_filename output_prefix =
 
 let compile_implementation ?toplevel ~backend ~prefixname ~middle_end
       ~ppf_dump (program : Lambda.program) =
-  compile_unit ~output_prefix:prefixname
-    ~asm_filename:(asm_filename prefixname) ~keep_asm:!keep_asm_file
-    ~obj_filename:(prefixname ^ ext_obj)
-    (fun () ->
-      Ident.Set.iter Compilenv.require_global program.required_globals;
-      let clambda_with_constants =
-        middle_end ~backend ~prefixname ~ppf_dump program
-      in
-      end_gen_implementation ?toplevel ~ppf_dump clambda_with_constants)
+  let run_middle_end () =
+    Ident.Set.iter Compilenv.require_global program.required_globals;
+    middle_end ~backend ~prefixname ~ppf_dump program
+  in
+  let obj_filename = prefixname ^ ext_obj in
+  if Wstate.only && Option.is_none toplevel then begin
+    ignore (run_middle_end () : Clambda.with_constants);
+    write_empty_file obj_filename
+  end
+  else
+    compile_unit ~output_prefix:prefixname
+      ~asm_filename:(asm_filename prefixname) ~keep_asm:!keep_asm_file
+      ~obj_filename
+      (fun () ->
+        end_gen_implementation ?toplevel ~ppf_dump (run_middle_end ()))
 
 let linear_gen_implementation filename =
   let open Linear_format in

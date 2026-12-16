@@ -187,9 +187,13 @@ let read_imports filename =
     ~always:(fun () -> close_in ic)
     (fun () -> loop { unresolved = []; can_suspend = false })
 
-let wat_output output = output ^ ".wat"
+let wasm_output output = if Wstate.only then output else output ^ ".wasm"
 
-let wasm_output output = output ^ ".wasm"
+let wat_output output =
+  let output =
+    if Wstate.only then Option.value ~default:output (Filename.chop_suffix_opt ~suffix:".wasm" output) else output
+  in
+  output ^ ".wat"
 
 let remove_outputs output =
   Misc.remove_file (wat_output output);

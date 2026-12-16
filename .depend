@@ -2715,6 +2715,7 @@ asmcomp/afl_instrument.cmi : \
     lambda/debuginfo.cmi \
     asmcomp/cmm.cmi
 asmcomp/asmgen.cmo : \
+    wasm/wstate.cmo \
     parsing/unit_info.cmi \
     lambda/translmod.cmi \
     asmcomp/split.cmi \
@@ -2760,6 +2761,7 @@ asmcomp/asmgen.cmo : \
     middle_end/backend_intf.cmi \
     asmcomp/asmgen.cmi
 asmcomp/asmgen.cmx : \
+    wasm/wstate.cmx \
     parsing/unit_info.cmx \
     lambda/translmod.cmx \
     asmcomp/split.cmx \
@@ -2813,6 +2815,7 @@ asmcomp/asmgen.cmi : \
     middle_end/clambda.cmi \
     middle_end/backend_intf.cmi
 asmcomp/asmlibrarian.cmo : \
+    wasm/wstate.cmo \
     utils/misc.cmi \
     parsing/location.cmi \
     utils/load_path.cmi \
@@ -2826,8 +2829,10 @@ asmcomp/asmlibrarian.cmo : \
     middle_end/clambda.cmi \
     utils/ccomp.cmi \
     asmcomp/asmlink.cmi \
+    asmcomp/asmgen.cmi \
     asmcomp/asmlibrarian.cmi
 asmcomp/asmlibrarian.cmx : \
+    wasm/wstate.cmx \
     utils/misc.cmx \
     parsing/location.cmx \
     utils/load_path.cmx \
@@ -2841,6 +2846,7 @@ asmcomp/asmlibrarian.cmx : \
     middle_end/clambda.cmx \
     utils/ccomp.cmx \
     asmcomp/asmlink.cmx \
+    asmcomp/asmgen.cmx \
     asmcomp/asmlibrarian.cmi
 asmcomp/asmlibrarian.cmi : \
     utils/linkdeps.cmi \
@@ -7514,6 +7520,7 @@ driver/optmain.cmx : \
     driver/optmain.cmi
 driver/optmain.cmi :
 driver/optmaindriver.cmo : \
+    wasm/wstate.cmo \
     utils/warnings.cmi \
     utils/profile.cmi \
     asmcomp/proc.cmi \
@@ -7531,9 +7538,11 @@ driver/optmaindriver.cmo : \
     asmcomp/asmpackager.cmi \
     asmcomp/asmlink.cmi \
     asmcomp/asmlibrarian.cmi \
+    asmcomp/asmgen.cmi \
     asmcomp/arch.cmi \
     driver/optmaindriver.cmi
 driver/optmaindriver.cmx : \
+    wasm/wstate.cmx \
     utils/warnings.cmx \
     utils/profile.cmx \
     asmcomp/proc.cmx \
@@ -7551,6 +7560,7 @@ driver/optmaindriver.cmx : \
     asmcomp/asmpackager.cmx \
     asmcomp/asmlink.cmx \
     asmcomp/asmlibrarian.cmx \
+    asmcomp/asmgen.cmx \
     asmcomp/arch.cmx \
     driver/optmaindriver.cmi
 driver/optmaindriver.cmi :

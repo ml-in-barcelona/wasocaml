@@ -47,11 +47,28 @@ $ node --stack-size=8000 wasm/test/main_node.mjs path/to/a.out.wasm
 Two environment variables change what the compiler does:
 
 - `WASM=0` builds native code only, and does not need Binaryen. To get the same native code as OCaml 5.5.2 with Flambda, build the whole compiler with it. It leaves Wasm files from an earlier build in place.
+- `WASM=only` builds Wasm only, without an assembler or a C compiler. The option `-o` then names the Wasm file itself, so `-o prog.wasm` gives `prog.wasm` and `prog.wat`. The `.o`, `.a` and `.cmxs` files are empty: build tools such as Dune expect them. Recompile everything when you change this variable.
 - `WASM_OPT` gives the options for `wasm-opt`, which are `-O2` by default. `WASM_OPT=0` skips it: programs link in about two thirds of the time, but are larger and slower.
+
+### Dune
+
+Use a separate build context for Wasm, in `dune-workspace`. Dune then builds both programs, and runs code generators and other build tools as native code:
+
+```dune
+(lang dune 3.17)
+(context default)
+(context
+ (default
+  (name wasm)
+  (host default)
+  (env (_ (env-vars (WASM only))))))
+```
+
+`_build/wasm/main.exe` is the Wasm program. Do not set `WASM=only` for a whole Dune build instead: the project's own build tools would become Wasm programs that cannot run, and Dune's shared cache does not see the variable.
 
 ### Tests
 
-`check.sh` compiles each program in `wasm/test` and `wasm/test/regress`, then compares the output and exit code of the Wasm program with the native one. It also runs OCaml's own tests of effects, so it needs Node 25 or later. `wasm/test/regress/melange` holds tests from [Melange]:
+`check.sh` compiles each program in `wasm/test` and `wasm/test/regress`, then compares the output and exit code of the Wasm program with the native one, and checks that `WASM=only` gives the same Wasm program. It also runs OCaml's own tests of effects, so it needs Node 25 or later. `wasm/test/regress/melange` holds tests from [Melange]:
 
 ```shell-session
 $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
