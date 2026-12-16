@@ -474,6 +474,8 @@ function md5(input) {
   return new Uint8Array(digest.buffer);
 }
 
+const jspi = "Suspending" in WebAssembly;
+
 // Strings cross the boundary as bytes at the start of the shared memory.
 export function createHost({ args, env, write, exit }) {
   const memory = new WebAssembly.Memory({ initial: 1 });
@@ -526,8 +528,38 @@ export function createHost({ args, env, write, exit }) {
     return s === undefined ? -1 : putBytes(new TextEncoder().encode(s));
   }
 
+  let fail;
+  let promisingRunFiber;
+
+  function suspending(f) {
+    return jspi
+      ? new WebAssembly.Suspending(f)
+      : () => { throw new Error("no JavaScript promise integration"); };
+  }
+
+  // A program that uses effects exports main; any other has already run
+  async function run({ exports }) {
+    if (!exports.main) return;
+    if (!jspi) return exports.main();
+    const failed = new Promise((_, reject) => { fail = reject; });
+    await Promise.race([WebAssembly.promising(exports.main)(), failed]);
+  }
+
   const js_runtime = {
     memory,
+    has_jspi: () => jspi,
+    new_cell: () => ({ wake: null }),
+    wake: cell => cell.wake(),
+    switch: suspending((target, self) => new Promise(resolve => {
+      self.wake = resolve;
+      target.wake();
+    })),
+    spawn: suspending((self, runFiber, fiber, f, arg) => new Promise(resolve => {
+      self.wake = resolve;
+      promisingRunFiber ??= WebAssembly.promising(runFiber);
+      // Not called directly: nested fibers would fill the JavaScript stack
+      queueMicrotask(() => promisingRunFiber(fiber, f, arg).catch(fail));
+    })),
     write: (fd, length) => output(fd, getBytes(length)),
     putchar(fd, c) {
       const channel = channels[fd - 1];
@@ -572,5 +604,5 @@ export function createHost({ args, env, write, exit }) {
     "sinh", "tan", "tanh",
   ]) js_runtime[name] = Math[name];
 
-  return { imports: { js_runtime }, flush: flushAll };
+  return { imports: { js_runtime }, flush: flushAll, run };
 }

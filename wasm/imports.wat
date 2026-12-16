@@ -21,6 +21,15 @@
   (type $Int64s (sub final (array (mut i64))))
   ;; A mutex or a condition; $id stands for its address in comparisons
   (type $Sync (struct (field $id i32) (field $locked (mut i32))))
+  (rec
+    (type $Fiber
+      (sub final
+        (struct
+          (field $cell externref)
+          (field $retc (mut (ref eq)))
+          (field $exnc (mut (ref eq)))
+          (field $effc (mut (ref eq)))
+          (field $parent (mut (ref null $Fiber)))))))
   (type $Blake2
     (struct (field $h (ref $Int64s)) (field $length (mut i64))
       (field $buffer (ref $String)) (field $used (mut i32))))
@@ -88,8 +97,8 @@
     (func $callback (param (ref eq) (ref eq)) (result i32 (ref eq))))
   (import "runtime" "caml_raise"
     (func $caml_raise (param (ref eq)) (result (ref eq))))
-  (import "runtime" "no_effects"
-    (func $no_effects (param (ref eq)) (result (ref eq))))
+  (import "runtime" "alloc_stack"
+    (func $alloc_stack (param (ref eq) (ref eq) (ref eq)) (result (ref eq))))
   (import "runtime" "dls_get"
     (func $dls_get (param (ref eq)) (result (ref eq))))
   (import "runtime" "dls_set" (func $dls_set (param (ref eq))))
@@ -687,6 +696,7 @@
 
   (data $functional_value "compare: functional value")
   (data $abstract_value "compare: abstract value")
+  (data $continuation_value "compare: continuation value")
 
   ;; $total selects compare; otherwise nan makes the result $unordered
   (func $compare_val (param $a (ref eq)) (param $b (ref eq)) (param $total i32)
@@ -771,6 +781,13 @@
         (if (i32.eq (local.get $ta) (i32.const 251))
           (then
             (return_call $abstract_value)))
+        (if (i32.eq (local.get $ta) (i32.const 245))
+          (then
+            (drop
+              (call $caml_invalid_argument
+                (array.new_data $String $continuation_value
+                  (i32.const 0) (i32.const 27))))
+            (return (i32.const 0))))
         (if (i32.eq (local.get $ta) (i32.const 248))
           (then
             (local.set $res
@@ -1068,6 +1085,7 @@
                     (i32.lt_s (local.get $i)
                       (array.len (local.get $floats))))))
               (br $hashed)))
+          (br_if $hashed (i32.eq (local.get $tag) (i32.const 245)))
           (if (i32.ge_s (local.get $tag) (i32.const 247))
             (then
               (local.set $num (i32.sub (local.get $num) (i32.const 1)))
@@ -2424,22 +2442,35 @@
       (i32.add (local.get $old) (call $int (local.get $n))))
     (ref.i31 (local.get $old)))
 
-  ;; The runtime only has fibers for the main stack
-  (func (export "caml_continuation_use_noexc") (param (ref eq))
-    (result (ref eq))
-    (global.get $unit))
+  (func $continuation_use (export "caml_continuation_use_noexc")
+    (param $k (ref eq)) (result (ref eq))
+    (local $stack (ref eq))
+    (local.set $stack (call $field (local.get $k) (i32.const 0)))
+    (call $set_field (local.get $k) (i32.const 0) (ref.i31 (i32.const 0)))
+    (local.get $stack))
 
   (func (export "caml_get_continuation_callstack") (param (ref eq) (ref eq))
     (result (ref eq))
-    (return_call $no_effects (global.get $unit)))
+    (array.new_fixed $Array 0))
 
-  (func (export "caml_alloc_stack") (param (ref eq) (ref eq) (ref eq))
-    (result (ref eq))
-    (return_call $no_effects (global.get $unit)))
+  (func (export "caml_alloc_stack") (param $retc (ref eq))
+    (param $exnc (ref eq)) (param $effc (ref eq)) (result (ref eq))
+    (return_call $alloc_stack (local.get $retc) (local.get $exnc)
+      (local.get $effc)))
 
   (func (export "caml_continuation_use_and_update_handler_noexc")
-    (param (ref eq) (ref eq) (ref eq) (ref eq)) (result (ref eq))
-    (global.get $unit))
+    (param $k (ref eq)) (param $retc (ref eq)) (param $exnc (ref eq))
+    (param $effc (ref eq)) (result (ref eq))
+    (local $stack (ref eq)) (local $last (ref $Fiber))
+    (local.set $stack (call $continuation_use (local.get $k)))
+    (if (ref.test (ref i31) (local.get $stack))
+      (then (return (local.get $stack))))
+    (local.set $last
+      (ref.cast (ref $Fiber) (call $field (local.get $k) (i32.const 1))))
+    (struct.set $Fiber $retc (local.get $last) (local.get $retc))
+    (struct.set $Fiber $exnc (local.get $last) (local.get $exnc))
+    (struct.set $Fiber $effc (local.get $last) (local.get $effc))
+    (local.get $stack))
 
   ;; =========
   ;; Bigarrays

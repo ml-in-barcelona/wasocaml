@@ -33,6 +33,13 @@ if [ $# -eq 0 ]; then
   for dir in "$here"/regress/*/; do
     [ -d "$dir" ] && set -- "$@" "${dir%/}"
   done
+  for file in "$here"/../../testsuite/tests/effect{s,-syntax}/*.ml; do
+    case $file in
+      # They test error messages, Marshal and Domain.spawn
+      */error_messages.ml | */when_test.ml | */marshal.ml | */test_lazy.ml) ;;
+      *) set -- "$@" "$file" ;;
+    esac
+  done
 fi
 
 [ -n "$OUT" ] || OUT=$(mktemp -d "${TMPDIR:-/tmp}/wasocaml-check.XXXXXX")

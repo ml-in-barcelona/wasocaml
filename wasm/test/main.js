@@ -18,7 +18,9 @@ const host = createHost({
 });
 
 try {
-  await WebAssembly.instantiateStreaming(fetch(src), host.imports);
+  const { instance } =
+    await WebAssembly.instantiateStreaming(fetch(src), host.imports);
+  await host.run(instance);
 } catch (error) {
   if (!(error instanceof Exit)) throw error;
   console.log(error.message);

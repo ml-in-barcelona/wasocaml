@@ -38,7 +38,7 @@ $ ls a.out*
 a.out a.out.wasm a.out.wat
 ```
 
-Run the Wasm program with Node 22, from this repository:
+Run the Wasm program with Node, from this repository. Node 22 is enough, except for programs that use effects, which need Node 25 or later:
 
 ```shell-session
 $ node --stack-size=8000 wasm/test/main_node.mjs path/to/a.out.wasm
@@ -47,11 +47,11 @@ $ node --stack-size=8000 wasm/test/main_node.mjs path/to/a.out.wasm
 Two environment variables change what the compiler does:
 
 - `WASM=0` builds native code only, and does not need Binaryen. To get the same native code as OCaml 5.5.2 with Flambda, build the whole compiler with it. It leaves Wasm files from an earlier build in place.
-- `WASM_OPT` gives the options for `wasm-opt`, which are `-O2` by default. `WASM_OPT=0` skips it: programs link about twice as fast, but are larger and slower, and keep unused code and every export.
+- `WASM_OPT` gives the options for `wasm-opt`, which are `-O2` by default. `WASM_OPT=0` skips it: programs link in about two thirds of the time, but are larger and slower.
 
 ### Tests
 
-`check.sh` compiles each program in `wasm/test` and `wasm/test/regress`, then compares the output and exit code of the Wasm program with the native one. `wasm/test/regress/melange` holds tests from [Melange]:
+`check.sh` compiles each program in `wasm/test` and `wasm/test/regress`, then compares the output and exit code of the Wasm program with the native one. It also runs OCaml's own tests of effects, so it needs Node 25 or later. `wasm/test/regress/melange` holds tests from [Melange]:
 
 ```shell-session
 $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
@@ -61,7 +61,9 @@ $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
 
 - `int` has 31 bits and `nativeint` has 32, as on a 32-bit system. The compiler warns about constants that do not fit, and wraps them.
 - With Wasm on, native code is optimised less, because both come from the same Flambda program. For example, `Sys.word_size` is read at run time.
-- Effects and `Domain.spawn` are not supported, and raise an exception. Mutexes, atomics and domain-local storage work, for the one domain that exists.
+- Effects use JavaScript promise integration, so they need Node 25 or Chrome 137. Programs that use them cannot recurse as deeply in a browser: each fiber, and the main program, has a stack of about 1 MB. Their start code is the export `main`, which the host must call, as `host.mjs` does.
+- Each live fiber has its own stack in the JavaScript engine. 100,000 live fibers take about 650 MB in Node, and two memory mappings each: past the `vm.max_map_count` of Linux, Node aborts. With the common limit of 65530, that is about 32,000 live fibers.
+- `Domain.spawn` is not supported, and raises an exception. Mutexes, atomics and domain-local storage work, for the one domain that exists.
 - Files, standard input, Marshal and signal handlers are not supported. Their functions raise an exception.
 - The only Bigarrays supported are those that `Random` needs: one dimension, `int64`, C layout. Creating any other raises an exception, and so do `sub` and the functions of `Genarray` that read, write or reshape.
 - Programs that need their own C code, Unix or threads do not link, and neither do programs built with `-pack`. Use `WASM=0` to build them as native code only.

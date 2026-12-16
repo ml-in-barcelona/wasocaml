@@ -8,6 +8,22 @@
     (type $Func_1 (func (param (ref eq) (ref $Env)) (result i32 (ref eq))))
     (type $Env (sub (struct (field (mut i8)) (field (mut (ref $Func_1)))))))
 
+  (rec
+    (type $Fiber
+      (sub final
+        (struct
+          (field $cell externref)
+          (field $retc (mut (ref eq)))
+          (field $exnc (mut (ref eq)))
+          (field $effc (mut (ref eq)))
+          (field $parent (mut (ref null $Fiber)))))))
+
+  (import "js_runtime" "has_jspi" (func $has_jspi (result i32)))
+  (import "js_runtime" "new_cell" (func $new_cell (result externref)))
+  (import "js_runtime" "wake" (func $wake (param externref)))
+  (import "js_runtime" "switch" (func $switch (param externref externref)))
+  (import "js_runtime" "spawn"
+    (func $spawn (param externref funcref anyref anyref anyref)))
   (import "imports" "caml_named_value"
     (func $caml_named_value (param (ref $String)) (result (ref eq))))
   (import "imports" "string_of_int"
@@ -232,7 +248,7 @@
   (func $callback (export "callback") (param $f (ref eq)) (param $arg (ref eq)) (result i32 (ref eq))
     (local $env (ref $Env))
     (local.set $env (ref.cast (ref $Env) (local.get $f)))
-    (call_ref $Func_1 (local.get $arg) (local.get $env)
+    (return_call_ref $Func_1 (local.get $arg) (local.get $env)
       (struct.get $Env 1 (local.get $env))))
 
   (data $handle_uncaught_exception "Printexc.handle_uncaught_exception")
@@ -267,11 +283,198 @@
             (call $char (i32.const 10))))))
     (return_call $caml_sys_exit (ref.i31 (i32.const 2))))
 
-  (data $no_effects "effects not supported in Wasm")
+  ;; =======
+  ;; Effects
+  ;; =======
 
-  (func (export "no_effects") (param (ref eq)) (result (ref eq))
-    (return_call $caml_failwith
-      (array.new_data $String $no_effects (i32.const 0) (i32.const 29))))
+  ;; A fiber runs on its own stack, made by JavaScript promise integration.
+  ;; Only one fiber runs at a time. It hands over with $switch: it wakes
+  ;; another fiber, then sleeps until somebody wakes it. The globals below
+  ;; say why the fiber was woken.
+
+  (global $fiber (mut (ref null $Fiber)) (ref.null $Fiber))
+
+  ;; 0: $from returned $a       1: $from raised $a
+  ;; 2: $from performed $a, with continuation $b and last fiber $c
+  ;; 3: apply $b to $a          4: raise $a
+  (global $event (mut i32) (i32.const 0))
+  (global $from (mut (ref null $Fiber)) (ref.null $Fiber))
+  (global $a (mut (ref eq)) (ref.i31 (i32.const 0)))
+  (global $b (mut (ref eq)) (ref.i31 (i32.const 0)))
+  (global $c (mut (ref eq)) (ref.i31 (i32.const 0)))
+
+  (elem declare func $run_fiber)
+
+  (data $no_jspi "effects need JavaScript promise integration (Node 25 or later)")
+  (data $unhandled "Effect.Unhandled")
+  (data $already_resumed "Effect.Continuation_already_resumed")
+
+  (func $current (result (ref $Fiber))
+    (if (ref.is_null (global.get $fiber))
+      (then
+        (global.set $fiber
+          (struct.new $Fiber (call $new_cell)
+            (ref.i31 (i32.const 0)) (ref.i31 (i32.const 0))
+            (ref.i31 (i32.const 0)) (ref.null $Fiber)))))
+    (ref.as_non_null (global.get $fiber)))
+
+  ;; The Effect module registers these. It may not be linked.
+  (func $effect_exception (param $name (ref $String)) (result (ref eq))
+    (local $exn (ref eq))
+    (local.set $exn (call $caml_named_value (local.get $name)))
+    (if (ref.test (ref i31) (local.get $exn))
+      (then
+        (call $prerr_string
+          (call $concat
+            (call $concat
+              (array.new_data $String $fatal_error (i32.const 0) (i32.const 23))
+              (local.get $name))
+            (call $char (i32.const 10))))
+        (drop (call $caml_sys_exit (ref.i31 (i32.const 2))))))
+    (local.get $exn))
+
+  (func $unhandled (param $eff (ref eq)) (result (ref eq))
+    (array.new_fixed $Gen_block 3 (ref.i31 (i32.const 0))
+      (call $effect_exception
+        (array.new_data $String $unhandled (i32.const 0) (i32.const 16)))
+      (local.get $eff)))
+
+  ;; Called by the fiber that was just woken
+  (func $handle_event (result i32 (ref eq))
+    (local $a (ref eq)) (local $b (ref eq)) (local $c (ref eq))
+    (local $from (ref $Fiber)) (local $raised i32)
+    (local.set $a (global.get $a))
+    (local.set $b (global.get $b))
+    (local.set $c (global.get $c))
+    (global.set $a (ref.i31 (i32.const 0)))
+    (global.set $b (ref.i31 (i32.const 0)))
+    (global.set $c (ref.i31 (i32.const 0)))
+    (if (i32.eq (global.get $event) (i32.const 3))
+      (then (return_call $callback (local.get $b) (local.get $a))))
+    (if (i32.eq (global.get $event) (i32.const 4))
+      (then (return (i32.const 1) (local.get $a))))
+    (local.set $from (ref.as_non_null (global.get $from)))
+    (global.set $from (ref.null $Fiber))
+    (if (i32.eqz (global.get $event))
+      (then
+        (return_call $callback (struct.get $Fiber $retc (local.get $from))
+          (local.get $a))))
+    (if (i32.eq (global.get $event) (i32.const 1))
+      (then
+        (return_call $callback (struct.get $Fiber $exnc (local.get $from))
+          (local.get $a))))
+    (local.set $raised
+      (local.set $a
+        (call $callback (struct.get $Fiber $effc (local.get $from))
+          (local.get $a))))
+    (if (local.get $raised) (then (return (i32.const 1) (local.get $a))))
+    (local.set $raised
+      (local.set $a (call $callback (local.get $a) (local.get $b))))
+    (if (local.get $raised) (then (return (i32.const 1) (local.get $a))))
+    (return_call $callback (local.get $a) (local.get $c)))
+
+  (func $switch_to (param $target (ref $Fiber)) (param $self (ref $Fiber))
+    (result i32 (ref eq))
+    (global.set $fiber (local.get $target))
+    (call $switch (struct.get $Fiber $cell (local.get $target))
+      (struct.get $Fiber $cell (local.get $self)))
+    (return_call $handle_event))
+
+  ;; The first function of a fiber, called by JavaScript
+  (func $run_fiber (param $fiber anyref) (param $f anyref) (param $arg anyref)
+    (local $self (ref $Fiber)) (local $parent (ref $Fiber))
+    (local $v (ref eq)) (local $raised i32)
+    (local.set $self (ref.cast (ref $Fiber) (local.get $fiber)))
+    (local.set $raised
+      (local.set $v
+        (call $callback (ref.cast (ref eq) (local.get $f))
+          (ref.cast (ref eq) (local.get $arg)))))
+    (local.set $parent
+      (ref.as_non_null (struct.get $Fiber $parent (local.get $self))))
+    (global.set $event (local.get $raised))
+    (global.set $from (local.get $self))
+    (global.set $a (local.get $v))
+    (global.set $fiber (local.get $parent))
+    (call $wake (struct.get $Fiber $cell (local.get $parent))))
+
+  (func (export "runstack") (param $stack (ref eq)) (param $f (ref eq))
+    (param $arg (ref eq)) (result i32 (ref eq))
+    (local $self (ref $Fiber)) (local $new (ref $Fiber))
+    (local.set $self (call $current))
+    (local.set $new (ref.cast (ref $Fiber) (local.get $stack)))
+    (struct.set $Fiber $parent (local.get $new) (local.get $self))
+    (global.set $fiber (local.get $new))
+    (call $spawn (struct.get $Fiber $cell (local.get $self))
+      (ref.func $run_fiber) (local.get $new) (local.get $f) (local.get $arg))
+    (return_call $handle_event))
+
+  (func $do_perform (param $eff (ref eq)) (param $k (ref $Gen_block))
+    (result i32 (ref eq))
+    (local $self (ref $Fiber)) (local $parent (ref null $Fiber))
+    (local $performer (ref $Fiber))
+    (local.set $self (call $current))
+    (array.set $Gen_block (local.get $k) (i32.const 2) (local.get $self))
+    (local.set $parent (struct.get $Fiber $parent (local.get $self)))
+    (if (ref.is_null (local.get $parent))
+      (then
+        (local.set $performer
+          (ref.cast (ref $Fiber)
+            (array.get $Gen_block (local.get $k) (i32.const 1))))
+        (if (ref.eq (local.get $performer) (local.get $self))
+          (then
+            (return (i32.const 1) (call $unhandled (local.get $eff)))))
+        (global.set $event (i32.const 4))
+        (global.set $a (call $unhandled (local.get $eff)))
+        (return_call $switch_to (local.get $performer) (local.get $self))))
+    (struct.set $Fiber $parent (local.get $self) (ref.null $Fiber))
+    (global.set $event (i32.const 2))
+    (global.set $from (local.get $self))
+    (global.set $a (local.get $eff))
+    (global.set $b (local.get $k))
+    (global.set $c (local.get $self))
+    (return_call $switch_to (ref.as_non_null (local.get $parent))
+      (local.get $self)))
+
+  (func (export "perform") (param $eff (ref eq)) (result i32 (ref eq))
+    (local $self (ref $Fiber))
+    (local.set $self (call $current))
+    (return_call $do_perform (local.get $eff)
+      (array.new_fixed $Gen_block 3 (ref.i31 (i32.const 245))
+        (local.get $self) (local.get $self))))
+
+  (func (export "reperform") (param $eff (ref eq)) (param $k (ref eq))
+    (param $last (ref eq)) (result i32 (ref eq))
+    (struct.set $Fiber $parent (ref.cast (ref $Fiber) (local.get $last))
+      (call $current))
+    (return_call $do_perform (local.get $eff)
+      (ref.cast (ref $Gen_block) (local.get $k))))
+
+  (func (export "resume") (param $stack (ref eq)) (param $f (ref eq))
+    (param $arg (ref eq)) (param $last (ref eq)) (result i32 (ref eq))
+    (local $self (ref $Fiber))
+    (if (ref.test (ref i31) (local.get $stack))
+      (then
+        (return (i32.const 1)
+          (call $effect_exception
+            (array.new_data $String $already_resumed
+              (i32.const 0) (i32.const 35))))))
+    (local.set $self (call $current))
+    (struct.set $Fiber $parent (ref.cast (ref $Fiber) (local.get $last))
+      (local.get $self))
+    (global.set $event (i32.const 3))
+    (global.set $a (local.get $arg))
+    (global.set $b (local.get $f))
+    (return_call $switch_to (ref.cast (ref $Fiber) (local.get $stack))
+      (local.get $self)))
+
+  (func (export "alloc_stack") (param $retc (ref eq))
+    (param $exnc (ref eq)) (param $effc (ref eq)) (result (ref eq))
+    (if (i32.eqz (call $has_jspi))
+      (then
+        (return_call $caml_failwith
+          (array.new_data $String $no_jspi (i32.const 0) (i32.const 62)))))
+    (struct.new $Fiber (call $new_cell) (local.get $retc) (local.get $exnc)
+      (local.get $effc) (ref.null $Fiber)))
 
   ;; ====================
   ;; Domain-local storage

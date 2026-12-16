@@ -1,5 +1,10 @@
 import { readFileSync, writeSync } from 'node:fs';
+import { setFlagsFromString } from 'node:v8';
 import { createHost } from './host.mjs';
+
+const stackSize = process.execArgv.join(' ').match(/--stack[-_]size[= ](\d+)/);
+if (stackSize)
+  setFlagsFromString(`--wasm-stack-switching-stack-size=${stackSize[1]}`);
 
 const args = process.argv.length > 2 ? process.argv.slice(2) : ["./a.out.wasm"];
 
@@ -25,7 +30,9 @@ const host = createHost({
 });
 
 try {
-  await WebAssembly.instantiate(readFileSync(args[0]), host.imports);
+  const { instance } =
+    await WebAssembly.instantiate(readFileSync(args[0]), host.imports);
+  await host.run(instance);
   host.flush();
 } catch (error) {
   host.flush();

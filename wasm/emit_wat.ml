@@ -66,13 +66,13 @@ module Conv = struct
       Variable.Set.empty
       (Components.connected_components_sorted_from_roots_to_leaf graph)
 
-  let runtime_call name args : Expr.t =
+  let runtime_call ?(returns_flag = false) ?(tail = false) name args : Expr.t =
     let arity = List.length args in
-    State.add_runtime_import { name; arity };
+    State.add_runtime_import { name; arity; returns_flag };
     let func_type =
       Type.Var.
         { params = List.init arity (fun _ -> Type.Var.C_import_atom.Val)
-        ; results = [ Val ]
+        ; results = (if returns_flag then [ I32; Val ] else [ Val ])
         }
     in
     State.add_c_import_func_type func_type;
@@ -80,7 +80,7 @@ module Conv = struct
       { typ = Type.Var.C_import_func func_type
       ; func = Runtime name
       ; args
-      ; tail = false
+      ; tail
       }
 
   let exn_pending = Global.S "caml_exn_pending"
@@ -1865,7 +1865,7 @@ module Conv = struct
 
   and conv_named ~tail (env : env) (named : Flambda.named) : Expr.t =
     match named with
-    | Prim (prim, args, _dbg) -> conv_prim env ~prim ~args
+    | Prim (prim, args, _dbg) -> conv_prim ~tail env ~prim ~args
     | Symbol s -> WSymbol.get s
     | Expr (Var var) -> conv_var env var
     | Const c ->
@@ -1892,7 +1892,7 @@ module Conv = struct
       let _typ, e = conv_allocated_const_expr const in
       split_large_array e
 
-  and conv_prim env ~(prim : Clambda_primitives.primitive) ~args : Expr.t
+  and conv_prim ?(tail = false) env ~(prim : Clambda_primitives.primitive) ~args : Expr.t
     =
     let args = List.map (conv_var env) args in
     let arg1 args =
@@ -1914,6 +1914,10 @@ module Conv = struct
     let raising_prim name =
       check_pending_exception env.current_exception_handler ~typ:ref_eq
         (runtime_prim name) (fun res -> res )
+    in
+    let effect_prim name =
+      Exceptions.function_call_handling env.current_exception_handler ~tail
+        (runtime_call ~returns_flag:true ~tail name args)
     in
     let i32 v = WInt.untag v in
     let i31 v = WInt.tag v in
@@ -2065,10 +2069,10 @@ module Conv = struct
       Block.get_computed_field block ~field:(i32 field)
     | Pdls_get -> runtime_prim "dls_get"
     | Ppoll -> unit_value
-    | Prunstack | Pperform | Presume | Preperform ->
-      check_pending_exception env.current_exception_handler ~typ:ref_eq
-        (runtime_call "no_effects" [ unit_value ])
-        (fun res -> res)
+    | Prunstack -> effect_prim "runstack"
+    | Pperform -> effect_prim "perform"
+    | Presume -> effect_prim "resume"
+    | Preperform -> effect_prim "reperform"
     | Pisint -> WInt.tag (Unop (Ref_test I31, arg1 args))
     | Pintcomp Ceq -> i31 (Expr.Binop (Ref_eq, args2 args))
     | Pintcomp cop -> begin
@@ -2447,7 +2451,9 @@ module Conv = struct
 
   let runtime_import (descr : Runtime_import.t) =
     let params = List.init descr.arity (fun _ -> ref_eq) in
-    let result = [ ref_eq ] in
+    let result =
+      if descr.returns_flag then [ Type.I32; ref_eq ] else [ ref_eq ]
+    in
     Func.Import
       { params
       ; result

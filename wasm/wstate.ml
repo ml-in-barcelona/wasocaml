@@ -112,6 +112,7 @@ module Runtime_import = struct
     type t =
       { arity : int
       ; name : string
+      ; returns_flag : bool
       }
 
     let compare = compare
