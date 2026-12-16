@@ -152,6 +152,43 @@ module Conv = struct
             }
       }
 
+  let inline_access ~(typ : Type.Var.t) ~check_bounds ~array ~index ~otherwise
+      access : Expr.t =
+    let otherwise_block = Block_id.fresh "otherwise" in
+    let array_var = Local.fresh "array" in
+    let index_var = Local.fresh "index" in
+    let array' : Expr.t = Var (V array_var) in
+    let index' : Expr.t = Var (V index_var) in
+    let access = access array' index' in
+    let access : Expr.t =
+      if check_bounds then
+        If_then_else
+          { cond = I_relop (S32, Ge U, (index', Unop (Array_len typ, array')))
+          ; if_expr = NR (NR_br { cont = otherwise_block; args = [ array ] })
+          ; else_expr = access
+          }
+      else access
+    in
+    Let_cont
+      { cont = otherwise_block
+      ; params = [ (None, ref_eq) ]
+      ; handler = otherwise
+      ; body =
+          Let
+            { var = array_var
+            ; typ = Rvar typ
+            ; defining_expr =
+                Br_on_cast_fail { typ; r = array; if_fail = otherwise_block }
+            ; body =
+                Let
+                  { var = index_var
+                  ; typ = I32
+                  ; defining_expr = index
+                  ; body = access
+                  }
+            }
+      }
+
   type env =
     { bound_vars : Variable.Set.t
     ; params : Variable.Set.t
@@ -1670,6 +1707,42 @@ module Conv = struct
     in
     let i32 v = WInt.untag v in
     let i31 v = WInt.tag v in
+    let array_type (kind : Lambda.array_kind) : Type.Var.t =
+      match kind with
+      | Pfloatarray -> FloatArray
+      | Pgenarray | Paddrarray | Pintarray -> Array
+    in
+    let array_length kind : Expr.t =
+      let array = arg1 args in
+      let typ = array_type kind in
+      If_then_else
+        { cond = Unop (Ref_test typ, array)
+        ; if_expr = i31 (Unop (Array_len typ, Ref_cast { typ; r = array }))
+        ; else_expr = runtime_prim "array_length"
+        }
+    in
+    let array_get (kind : Lambda.array_kind) ~check_bounds otherwise =
+      let array, index = args2 args in
+      let typ = array_type kind in
+      inline_access ~typ ~check_bounds ~array ~index:(i32 index) ~otherwise
+        (fun array index ->
+          let element : Expr.t = Binop (Array_get typ, (array, index)) in
+          match kind with
+          | Pfloatarray -> box_float element
+          | Pgenarray | Paddrarray | Pintarray -> element )
+    in
+    let array_set (kind : Lambda.array_kind) ~check_bounds otherwise =
+      let array, index, value = args3 args in
+      let typ = array_type kind in
+      let value =
+        match kind with
+        | Pfloatarray -> unbox_float value
+        | Pgenarray | Paddrarray | Pintarray -> value
+      in
+      inline_access ~typ ~check_bounds ~array ~index:(i32 index) ~otherwise
+        (fun array index ->
+          Unit (Array_set { typ; array; field = index; value }) )
+    in
     match prim with
     | Paddint -> i31 (Expr.Binop (Expr.i32_add, args2 (List.map i32 args)))
     | Psubint -> i31 (Expr.Binop (Expr.i32_sub, args2 (List.map i32 args)))
@@ -1818,7 +1891,7 @@ module Conv = struct
     | Parraylength (Paddrarray | Pintarray) ->
       let typ : Type.Var.t = Array in
       i31 (Unop (Array_len typ, Ref_cast { typ; r = arg1 args }))
-    | Parraylength (Pfloatarray | Pgenarray) -> runtime_prim "array_length"
+    | Parraylength ((Pfloatarray | Pgenarray) as kind) -> array_length kind
     | Parrayrefu (Paddrarray | Pintarray) ->
       let typ : Type.Var.t = Array in
       let array, field = args2 args in
@@ -1827,11 +1900,10 @@ module Conv = struct
       let typ : Type.Var.t = FloatArray in
       let array, field = args2 args in
       box_float (Binop (Array_get typ, (Ref_cast { typ; r = array }, i32 field)))
-    | Parrayrefu Pgenarray -> runtime_prim "array_get_unsafe"
-    | Parrayrefs (Paddrarray | Pintarray) ->
-      raising_prim "array_get_int_or_addr_safe"
-    | Parrayrefs Pfloatarray -> raising_prim "array_get_float_safe"
-    | Parrayrefs Pgenarray -> raising_prim "array_get_safe"
+    | Parrayrefu Pgenarray ->
+      array_get Pgenarray ~check_bounds:false (runtime_prim "array_get_unsafe")
+    | Parrayrefs kind ->
+      array_get kind ~check_bounds:true (raising_prim "array_get_safe")
     | Parraysetu (Paddrarray | Pintarray) ->
       let typ : Type.Var.t = Array in
       let array, field, value = args3 args in
@@ -1852,20 +1924,33 @@ module Conv = struct
             ; field = i32 field
             ; value = unbox_float value
             } )
-    | Parraysetu Pgenarray -> runtime_prim "array_set_unsafe"
-    | Parraysets (Paddrarray | Pintarray) ->
-      raising_prim "array_set_int_or_addr_safe"
-    | Parraysets Pfloatarray -> raising_prim "array_set_float_safe"
-    | Parraysets Pgenarray -> raising_prim "array_set_safe"
+    | Parraysetu Pgenarray ->
+      array_set Pgenarray ~check_bounds:false (runtime_prim "array_set_unsafe")
+    | Parraysets kind ->
+      array_set kind ~check_bounds:true (raising_prim "array_set_safe")
     | Pnot -> i31 (bool_not (i32 (arg1 args)))
-    | Pbytesrefs | Pstringrefs -> raising_prim "string_get"
+    | Pbytesrefs | Pstringrefs ->
+      let array, index = args2 args in
+      inline_access ~typ:String ~check_bounds:true ~array
+        ~index:(i32 index) ~otherwise:(raising_prim "string_get")
+        (fun array index ->
+          i31
+            (Binop
+                ( Array_get_packed { typ = String; extend = U }
+                , (array, index) ) ) )
     | Pbytesrefu | Pstringrefu ->
       let arr, idx = args2 args in
       i31
         (Binop
             ( Array_get_packed { typ = String; extend = U }
             , (Ref_cast { typ = String; r = arr }, i32 idx) ) )
-    | Pbytessets -> raising_prim "bytes_set"
+    | Pbytessets ->
+      let array, index, value = args3 args in
+      inline_access ~typ:String ~check_bounds:true ~array
+        ~index:(i32 index) ~otherwise:(raising_prim "bytes_set")
+        (fun array index ->
+          Unit
+            (Array_set { typ = String; array; field = index; value = i32 value }) )
     | Pbytessetu ->
       let array, field, value = args3 args in
       Unit
@@ -2535,6 +2620,8 @@ module ToWasm = struct
       end
     | Br_if { cond; if_true; if_else } ->
       [ C.br_if if_true (conv_expr_group cond) ] @ conv_expr if_else
+    | Br_on_cast_fail { typ; r; if_fail } ->
+      [ C.br_on_cast_fail if_fail typ (conv_expr_group r) ]
     | Br_table { cond; cases; default } ->
       [ C.br_table (conv_expr_group cond) (cases @ [ default ]) ]
     | Try { body; handler; result_typ; param = local, typ } ->

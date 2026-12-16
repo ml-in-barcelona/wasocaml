@@ -257,6 +257,10 @@ module C = struct
     let name = "ref.cast" in
     node name ([ node "ref" [(type_name typ) ]] @ arg)
 
+  let br_on_cast_fail id typ arg =
+    node "br_on_cast_fail"
+      [ !$(Block_id.name id); node "ref" [ atom "eq" ]; reft typ; arg ]
+
   let declare_func f =
     node "elem" [ atom "declare"; atom "func"; !$(Func_id.name f) ]
 

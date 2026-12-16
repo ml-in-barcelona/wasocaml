@@ -172,6 +172,11 @@ type t =
       ; if_true : Block_id.t
       ; if_else : t
       }
+  | Br_on_cast_fail of
+      { typ : Type.Var.t
+      ; r : t
+      ; if_fail : Block_id.t
+      }
   | Br_table of
       { cond : t
       ; cases : Block_id.t list
@@ -393,7 +398,8 @@ let required_locals body =
       List.fold_left (fun acc arg -> loop acc arg) (loop acc func) args
     | Call { args; func = _ } ->
       List.fold_left (fun acc arg -> loop acc arg) acc args
-    | Ref_cast { typ = _; r } -> loop acc r
+    | Ref_cast { typ = _; r } | Br_on_cast_fail { typ = _; r; if_fail = _ } ->
+      loop acc r
     | Global_get _ -> acc
     | Seq (effects, last) ->
       let acc =

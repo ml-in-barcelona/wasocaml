@@ -26,7 +26,15 @@ let () =
       attempt (Printf.sprintf "ints.(%d) <-" i) (fun () ->
         ints.(id i) <- 7; ints.(id i));
       attempt (Printf.sprintf "generic floats.(%d) <-" i) (fun () ->
-        set floats i 4.; int_of_float floats.(id i)))
+        set floats i 4.; int_of_float floats.(id i));
+      attempt (Printf.sprintf "floats.(%d) <-" i) (fun () ->
+        floats.(id i) <- 5.; int_of_float floats.(id i));
+      attempt (Printf.sprintf "nested.(%d)" i) (fun () ->
+        let next = id [| 2; 0; 1; 9 |] in
+        next.(next.(id i)));
+      attempt (Printf.sprintf "tuple.(%d)" i) (fun () ->
+        let tuple : int array = Obj.magic (id (4, 5)) in
+        tuple.(id i) <- tuple.(id i) + 1; tuple.(id i)))
     [ -1; 0; 1; 2; 3; 1000 ];
   attempt "empty" (fun () -> get (id [||]) 0);
   attempt "empty length" (fun () -> Array.length (id [||] : int array))

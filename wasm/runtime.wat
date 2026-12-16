@@ -314,8 +314,6 @@
         (i32.const 1))))
 
   (func (export "array_get_safe")
-    (export "array_get_int_or_addr_safe")
-    (export "array_get_float_safe")
     (param $arr (ref eq)) (param $field (ref eq)) (result (ref eq))
     (local $i i32) (local $a (ref $Array)) (local $f (ref $FloatArray))
     (local $b (ref $Gen_block))
@@ -361,8 +359,6 @@
       (i32.add (local.get $i) (i32.const 1))))
 
   (func (export "array_set_safe")
-    (export "array_set_int_or_addr_safe")
-    (export "array_set_float_safe")
     (param $arr (ref eq)) (param $field (ref eq)) (param $value (ref eq))
     (result (ref eq))
     (local $i i32) (local $a (ref $Array)) (local $f (ref $FloatArray))
