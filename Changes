@@ -10,6 +10,9 @@ Wasocaml
   builds with compilers that default to C23, such as GCC 15.
   (upstream #11763, #11759, #11764, #11861, #12509 and #12577)
 
+- #1: Backport `-no-pie` for native executables on 32-bit x86, so that newer
+  linkers do not print warnings.
+
 OCaml 4.14 maintenance branch
 -----------------------------
 
