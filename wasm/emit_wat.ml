@@ -16,7 +16,55 @@ open Wident
 open Wmodule
 
 module Conv = struct
-  type top_env = { offsets : Wasm_closure_offsets.t }
+  type top_env =
+    { offsets : Wasm_closure_offsets.t
+    ; recursive_functions : Variable.Set.t
+    }
+
+  let recursive_functions (program : Flambda.program) =
+    let module Components = Strongly_connected_components.Make (Variable) in
+    let functions =
+      List.concat_map
+        (fun (set : Flambda.set_of_closures) ->
+            Variable.Map.bindings set.function_decls.funs )
+        (Flambda_utils.all_sets_of_closures program)
+    in
+    let by_symbol =
+      List.fold_left
+        (fun map (name, _) ->
+            let symbol = Compilenv.closure_symbol (Closure_id.wrap name) in
+            Symbol.Map.add symbol name map )
+        Symbol.Map.empty functions
+    in
+    let names = Variable.Set.of_list (List.map fst functions) in
+    let references (declaration : Flambda.function_declaration) =
+      let found = ref declaration.free_variables in
+      let add name = found := Variable.Set.add name !found in
+      let add_closure closure_id = add (Closure_id.unwrap closure_id) in
+      Flambda_iterators.iter
+        (fun (expr : Flambda.t) ->
+            match expr with
+            | Apply { kind = Direct closure_id; _ } -> add_closure closure_id
+            | _ -> () )
+        (fun (named : Flambda.named) ->
+            match named with
+            | Symbol symbol ->
+              Option.iter add (Symbol.Map.find_opt symbol by_symbol)
+            | Project_closure { closure_id; _ } -> add_closure closure_id
+            | Move_within_set_of_closures { move_to; _ } -> add_closure move_to
+            | _ -> () )
+        declaration.body;
+      Variable.Set.inter names !found
+    in
+    let graph = Variable.Map.map references (Variable.Map.of_list functions) in
+    Array.fold_left
+      (fun recursive (component : Components.component) ->
+          match component with
+          | No_loop _ -> recursive
+          | Has_loop names ->
+            Variable.Set.union recursive (Variable.Set.of_list names) )
+      Variable.Set.empty
+      (Components.connected_components_sorted_from_roots_to_leaf graph)
 
   let runtime_call name args : Expr.t =
     let arity = List.length args in
@@ -42,6 +90,7 @@ module Conv = struct
   module type Exceptions = sig
     type handler
     val toplevel : handler
+    val escape : (Expr.t -> Expr.no_return) -> handler
     val function_return : handler
     val raise : handler -> Expr.t -> Expr.no_return
     val try_with :
@@ -55,6 +104,7 @@ module Conv = struct
   module Exceptions_native : Exceptions = struct
     type handler = unit
     let toplevel = ()
+    let escape _ = ()
     let function_return = ()
 
     let func_result_type t = t
@@ -76,8 +126,10 @@ module Conv = struct
       | Toplevel
       | Function_return
       | Block of Block_id.t
+      | Escape of (Expr.t -> Expr.no_return)
 
     let toplevel = Toplevel
+    let escape raise = Escape raise
     let function_return = Function_return
 
     let func_result_type t : Type.atom list = I32 :: t
@@ -93,6 +145,7 @@ module Conv = struct
           , Unreachable )
       | Function_return -> NR_return [ exception_i32; e ]
       | Block block_id -> NR_br { cont = block_id; args = [ e ] }
+      | Escape raise -> raise e
 
     let try_with ~local ~body ~handler : Expr.t =
       let block_id = Block_id.fresh "exception_handler" in
@@ -197,8 +250,9 @@ module Conv = struct
     ; mutables : Mutable_variable.Set.t
     ; current_function : Closure_id.t option
     ; top_env : top_env
-    ; catch : Block_id.t Static_exception.Map.t
+    ; catch : (Expr.t list -> Expr.no_return) Static_exception.Map.t
     ; constant_function : bool
+    ; recursive_function : bool
     ; current_exception_handler : Exceptions.handler
     }
 
@@ -212,11 +266,12 @@ module Conv = struct
     ; top_env
     ; catch = Static_exception.Map.empty
     ; constant_function = false
+    ; recursive_function = false
     ; current_exception_handler = Exceptions.toplevel
     }
 
   let enter_function ~top_env ~closure_id ~params ~free_vars ~closure_functions
-      ~constant_function =
+      ~constant_function ~recursive_function =
     let params =
       List.fold_left
         (fun params p -> Variable.Set.add (Parameter.var p) params)
@@ -234,13 +289,14 @@ module Conv = struct
     ; top_env
     ; catch = Static_exception.Map.empty
     ; constant_function
+    ; recursive_function
     ; current_exception_handler = Exceptions.function_return
     }
 
   let bind_catch env catch_id : env * Block_id.t =
     let block_id = Block_id.fresh "catch" in
-    ( { env with catch = Static_exception.Map.add catch_id block_id env.catch }
-    , block_id )
+    let jump args : Expr.no_return = NR_br { cont = block_id; args } in
+    ({ env with catch = Static_exception.Map.add catch_id jump env.catch }, block_id)
 
   module WSymbol = struct
     let record symbol =
@@ -933,6 +989,16 @@ module Conv = struct
     | Read_symbol_field _ | Project_var _ ->
       None
 
+  let loop_functions : Decl.t list ref = ref []
+
+  let loop_chunk = 1000l
+
+  let loop_done : Expr.t = I32 0l
+
+  let loop_again : Expr.t = I32 1l
+
+  let max_loop_values = 1000
+
   let rec conv_body (env : top_env) (expr : Flambda.program_body) effects :
     Module.t =
     match expr with
@@ -1238,6 +1304,8 @@ module Conv = struct
       enter_function ~closure_id ~params:declaration.params
         ~free_vars:declaration.free_variables ~closure_functions ~top_env
         ~constant_function
+        ~recursive_function:
+          (Variable.Set.mem function_name top_env.recursive_functions)
     in
     let body = conv_expr ~tail:true env declaration.body in
     let func =
@@ -1286,77 +1354,143 @@ module Conv = struct
       let body = conv_expr ~tail body_env body in
       Let_cont { cont; params; handler; body }
     | Static_raise (id, args) ->
-      let cont =
+      let jump =
         try Static_exception.Map.find id env.catch
         with Not_found ->
           Misc.fatal_errorf "Unbound static exception %a" Static_exception.print
             id
       in
-      let args = List.map (conv_var env) args in
-      NR (NR_br { cont; args })
+      NR (jump (List.map (conv_var env) args))
     | While (cond, body) ->
-      let cond = is_true (conv_expr ~tail:false env cond) in
-      let cont = Block_id.fresh "continue" in
-      let body : Expr.no_value_expression =
-        NV_seq
-          [ drop (conv_expr ~tail:false env body)
-          ; NV_br_if { cond; if_true = cont }
-          ]
+      let loop env ~before_next : Expr.no_value_expression =
+        let continue = Block_id.fresh "continue" in
+        let cond = is_true (conv_expr ~tail:false env cond) in
+        let body : Expr.no_value_expression =
+          NV_seq
+            [ drop (conv_expr ~tail:false env body)
+            ; before_next
+            ; NV_br_if { cond; if_true = continue }
+            ]
+        in
+        NV_if_then_else
+          { cond; if_expr = Loop { cont = continue; body }; else_expr = NV }
+      in
+      let chunk env ~leave : Expr.no_return =
+        let fuel = Local.fresh "fuel" in
+        let fuel' : Expr.t = Var (V fuel) in
+        let use_fuel : Expr.no_value_expression =
+          NV_seq
+            [ Assign
+                { being_assigned = fuel
+                ; new_value = Binop (Expr.i32_sub, (fuel', I32 1l))
+                }
+            ; NV_if_then_else
+                { cond = fuel'
+                ; if_expr = NV
+                ; else_expr = NV_drop (NR (leave loop_again))
+                }
+            ]
+        in
+        NR_seq
+          ( [ NV_drop
+                (Let
+                    { var = fuel
+                    ; typ = I32
+                    ; defining_expr = I32 loop_chunk
+                    ; body = Unit (loop env ~before_next:use_fuel)
+                    } )
+            ]
+          , leave loop_done )
       in
       Unit
-        (NV_if_then_else { cond; if_expr = Loop { cont; body }; else_expr = NV })
+        (conv_loop env expr ~counter:None ~constants:[] ~chunk
+            ~in_place:(fun () -> loop env ~before_next:NV) )
     | For { bound_var; from_value; to_value; direction; body } ->
-      let cont = Block_id.fresh "continue" in
-      let loop_local = Expr.Local.fresh "for_counter" in
-      let local = Expr.Local.var_of_var bound_var in
-      let to_value_local = Expr.Local.fresh "for_end" in
-
-      let next : Expr.t =
-        let op : Expr.binop =
-          match direction with Upto -> Expr.i32_add | Downto -> Expr.i32_sub
-        in
-        Binop (op, (Var (V loop_local), I32 1l))
+      let counter = Local.fresh "for_counter" in
+      let last = Local.fresh "for_end" in
+      let counter' : Expr.t = Var (V counter) in
+      let last' : Expr.t = Var (V last) in
+      let step : Expr.binop =
+        match direction with Upto -> Expr.i32_add | Downto -> Expr.i32_sub
       in
-      let cond : Expr.t =
-        let dir : Expr.irelop =
+      let more last : Expr.t =
+        let relop : Expr.irelop =
           match direction with Upto -> Le S | Downto -> Ge S
         in
-        I_relop (S32, dir, (Var (V loop_local), Var (V to_value_local)))
+        I_relop (S32, relop, (counter', last))
       in
-
-      let body : Expr.no_value_expression =
-        let env = bind_var env bound_var in
-        NV_seq
-          [ drop (conv_expr ~tail:false env body)
-          ; Assign { being_assigned = loop_local; new_value = next }
-          ; Assign
-              { being_assigned = local
-              ; new_value = WInt.tag (Var (V loop_local))
-              }
-          ; NV_br_if { cond; if_true = cont }
-          ]
+      let loop env ~last : Expr.no_value_expression =
+        let continue = Block_id.fresh "continue" in
+        Loop
+          { cont = continue
+          ; body =
+              NV_seq
+                [ drop
+                    (Let
+                        { var = Local.var_of_var bound_var
+                        ; typ = ref_eq
+                        ; defining_expr = WInt.tag counter'
+                        ; body =
+                            conv_expr ~tail:false (bind_var env bound_var) body
+                        } )
+                ; Assign
+                    { being_assigned = counter
+                    ; new_value = Binop (step, (counter', I32 1l))
+                    }
+                ; NV_br_if { cond = more last; if_true = continue }
+                ]
+          }
       in
-      let body : Expr.t =
-        Unit
-          (NV_if_then_else
-              { cond; if_expr = Loop { cont; body }; else_expr = NV } )
+      let chunk env ~leave : Expr.no_return =
+        let stop = Local.fresh "for_stop" in
+        let chunk_steps : Expr.t = I32 (Int32.pred loop_chunk) in
+        let remaining =
+          match direction with
+          | Upto -> (last', counter')
+          | Downto -> (counter', last')
+        in
+        let set_stop : Expr.no_value_expression =
+          NV_if_then_else
+            { cond =
+                I_relop
+                  (S32, Gt S, (Binop (Expr.i32_sub, remaining), chunk_steps))
+            ; if_expr =
+                Assign
+                  { being_assigned = stop
+                  ; new_value = Binop (step, (counter', chunk_steps))
+                  }
+            ; else_expr = NV
+            }
+        in
+        let loop = loop env ~last:(Expr.Var (V stop)) in
+        NR_seq
+          ( [ NV_drop
+                (Let
+                    { var = stop
+                    ; typ = I32
+                    ; defining_expr = last'
+                    ; body = Unit (NV_seq [ set_stop; loop ])
+                    } )
+            ]
+          , leave (more last') )
+      in
+      let loop =
+        conv_loop env expr ~counter:(Some counter) ~constants:[ last ] ~chunk
+          ~in_place:(fun () -> loop env ~last:last')
       in
       Let
-        { var = local
-        ; typ = ref_eq
-        ; defining_expr = conv_var env from_value
+        { var = last
+        ; typ = I32
+        ; defining_expr = WInt.untag (conv_var env to_value)
         ; body =
             Let
-              { var = to_value_local
+              { var = counter
               ; typ = I32
-              ; defining_expr = WInt.untag (conv_var env to_value)
+              ; defining_expr = WInt.untag (conv_var env from_value)
               ; body =
-                  Let
-                    { var = loop_local
-                    ; typ = I32
-                    ; defining_expr = WInt.untag (Var (V local))
-                    ; body
-                    }
+                  Unit
+                    (NV_if_then_else
+                        { cond = more last'; if_expr = loop; else_expr = NV } )
               }
         }
     | Switch (cond, switch) ->
@@ -1423,6 +1557,136 @@ module Conv = struct
         | (Self | Public), args -> args
       in
       apply_closure ~tail env closure (obj :: List.map (conv_var env) args)
+
+  and conv_loop env (loop : Flambda.t) ~counter ~constants
+    ~(chunk : env -> leave:(Expr.t -> Expr.no_return) -> Expr.no_return)
+    ~in_place : Expr.no_value_expression =
+    let read = ref Mutable_variable.Set.empty in
+    let assigned = ref Mutable_variable.Set.empty in
+    let payload_size = ref 1 in
+    Flambda_iterators.iter_toplevel
+      (fun (expr : Flambda.t) ->
+          match expr with
+          | Assign { being_assigned; _ } ->
+            assigned := Mutable_variable.Set.add being_assigned !assigned
+          | Static_raise (id, args) when Static_exception.Map.mem id env.catch ->
+            payload_size := max !payload_size (List.length args)
+          | _ -> () )
+      (fun (named : Flambda.named) ->
+          match named with
+          | Read_mutable var -> read := Mutable_variable.Set.add var !read
+          | _ -> () )
+      loop;
+    let outer_mutables vars =
+      List.map Local.var_of_mut_var
+        (Mutable_variable.Set.elements
+            (Mutable_variable.Set.inter env.mutables vars) )
+    in
+    let free_vars = Flambda.free_variables loop in
+    let free_params = Variable.Set.inter free_vars env.params in
+    let free_locals = Variable.Set.inter free_vars env.bound_vars in
+    let i32 var = (var, Type.I32) in
+    let value var = (var, ref_eq) in
+    let state =
+      List.map i32 (Option.to_list counter)
+      @ List.map value (outer_mutables !assigned)
+    in
+    let constants =
+      List.map i32 constants
+      @ List.map value
+          (outer_mutables (Mutable_variable.Set.diff !read !assigned)
+           @ List.map Local.var_of_var (Variable.Set.elements free_locals) )
+    in
+    let params =
+      List.map
+        (fun var -> (Param.of_var var, ref_eq))
+        (Variable.Set.elements free_params)
+      @ (if env.current_function = None then []
+         else [ (Param.Env, Type.Rvar Type.Var.Env) ])
+      @ List.map
+          (fun (var, typ) -> (Param.Local (Local.var_name var), typ))
+          (state @ constants)
+    in
+    let results =
+      (Type.I32 :: List.init !payload_size (fun _ -> ref_eq))
+      @ List.map snd state
+    in
+    if
+      env.recursive_function
+      || List.compare_length_with params max_loop_values > 0
+      || List.compare_length_with results max_loop_values > 0
+    then in_place ()
+    else
+      let exits = ref [] in
+      let leave status args : Expr.no_return =
+        let padding =
+          List.init (!payload_size - List.length args) (fun _ -> unit_value)
+        in
+        NR_return
+          ( (status :: args)
+          @ padding
+          @ List.map (fun (var, _) : Expr.t -> Var (V var)) state )
+      in
+      let exit jump =
+        let status = ref None in
+        fun args ->
+          let n =
+            match !status with
+            | Some n -> n
+            | None ->
+              let n = Int32.of_int (List.length !exits + 2) in
+              status := Some n;
+              exits := (n, List.length args, jump) :: !exits;
+              n
+          in
+          leave (I32 n) args
+      in
+      let body =
+        let raise_exit =
+          exit (function
+            | [ exn ] -> Exceptions.raise env.current_exception_handler exn
+            | _ -> assert false )
+        in
+        chunk
+          { env with
+            catch = Static_exception.Map.map exit env.catch
+          ; current_exception_handler =
+              Exceptions.escape (fun exn -> raise_exit [ exn ])
+          }
+          ~leave:(fun status -> leave status [])
+      in
+      let func = Func_id.Loop (List.length !loop_functions) in
+      let payload = List.init !payload_size (fun _ -> Local.fresh "loop_exit") in
+      loop_functions :=
+        Decl.Func
+          { name = func
+          ; descr = Decl { params; body = Return (body, results); type_decl = None }
+          }
+        :: !loop_functions;
+      let status = Local.fresh "loop_status" in
+      let status_is n : Expr.t = I_relop (S32, Eq, (Var (V status), I32 n)) in
+      let again = Block_id.fresh "loop_again" in
+      let leave_loop (n, args, jump) : Expr.no_value_expression =
+        let args =
+          List.filteri (fun i _ -> i < args) payload
+          |> List.map (fun var : Expr.t -> Var (V var))
+        in
+        NV_if_then_else
+          { cond = status_is n; if_expr = NV_drop (NR (jump args)); else_expr = NV }
+      in
+      Loop
+        { cont = again
+        ; body =
+            NV_seq
+              ( Call_multi
+                  { func
+                  ; args = List.map (fun (param, _) : Expr.t -> Var (Param param)) params
+                  ; bind = i32 status :: List.map value payload
+                  ; assign = List.map fst state
+                  }
+                :: NV_br_if { cond = status_is 1l; if_true = again }
+                :: List.rev_map leave_loop !exits )
+        }
 
   and conv_let_rec ~tail env bindings body : Expr.t =
     let env = List.fold_left (fun env (var, _) -> bind_var env var) env bindings in
@@ -2662,6 +2926,11 @@ module ToWasm = struct
       ]
     | NV_br_if { cond; if_true } -> [ C.br_if if_true (conv_expr_group cond) ]
     | NV -> []
+    | Call_multi { func; args; bind; assign } ->
+      C.call func (List.map conv_expr_group args)
+      :: List.rev_map
+           (fun var -> C.local_set' (Expr.Local.V var))
+           (List.map fst bind @ assign)
     | NV_call { typ; args; func; tail } ->
       let args = List.map conv_expr_group args in
       if tail then
@@ -2766,6 +3035,8 @@ module ToWasm = struct
                 (exprs, List.map C.result typs)
             end
           | No_value body -> (conv_no_value body, [])
+          | Return (body, result) ->
+            (conv_no_return body, List.map C.result result)
         in
         C.func ~name ~type_decl ~params ~locals ~result ~body
       in
@@ -2821,8 +3092,11 @@ let output_file ~output_prefix ~module_ =
 
 let run (flambda : Flambda.program) =
   State.reset ();
+  Conv.loop_functions := [];
   let offsets = Wasm_closure_offsets.compute flambda in
-  let top_env = Conv.{ offsets } in
+  let top_env =
+    Conv.{ offsets; recursive_functions = recursive_functions flambda }
+  in
   let m = Conv.conv_body top_env flambda.program_body [] in
   let closure_types =
     let local_closure_types = Conv.closure_types_from_info offsets in
@@ -2834,7 +3108,7 @@ let run (flambda : Flambda.program) =
     imported_closure_types @ local_closure_types
   in
   let functions = Conv.conv_functions ~top_env flambda in
-  let m = closure_types @ m @ functions in
+  let m = closure_types @ m @ functions @ !Conv.loop_functions in
   let common = Conv.make_common () in
   let wasm =
     Profile.record_call "ToWasm" (fun () -> ToWasm.conv_module (common @ m))

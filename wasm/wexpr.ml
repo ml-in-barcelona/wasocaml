@@ -232,6 +232,12 @@ and no_value_expression =
       ; func : Func_id.t
       ; tail : bool
       }
+  | Call_multi of
+      { func : Func_id.t
+      ; args : t list
+      ; bind : (Local.var * Type.atom) list
+      ; assign : Local.var list
+      }
   | NV
 
 and no_return =
@@ -343,6 +349,7 @@ let let_ var typ defining_expr body = Let { var; typ; defining_expr; body }
 type function_body =
   | Value of (t * Type.atom) list
   | No_value of no_value_expression
+  | Return of no_return * Type.atom list
 
 let required_locals body =
   let add var typ acc =
@@ -445,6 +452,9 @@ let required_locals body =
       loop_no_value acc else_expr
     | NV_call { args; func = _ } ->
       List.fold_left (fun acc arg -> loop acc arg) acc args
+    | Call_multi { func = _; args; bind; assign = _ } ->
+      let acc = List.fold_left loop acc args in
+      List.fold_left (fun acc (var, typ) -> add var typ acc) acc bind
   and loop_no_return acc nr =
     match nr with
     | NR_seq (effects, last) ->
@@ -467,6 +477,7 @@ let required_locals body =
   | Value t_expr ->
     List.fold_left (fun acc (arg, _) -> loop acc arg) Local.Map.empty t_expr
   | No_value expr -> loop_no_value Local.Map.empty expr
+  | Return (expr, _) -> loop_no_return Local.Map.empty expr
 
 [@@@ocaml.warning "-32"]
 

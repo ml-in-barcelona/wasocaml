@@ -40,7 +40,10 @@ module Func_id = struct
     | Caml_apply of int
     | C_import of string
     | Runtime of string
+    | Loop of int
     | Start
+
+  let loop_prefix = "Loop_"
 
   let name = function
     | V (name, n) -> Format.asprintf "%s_%i" name n
@@ -51,6 +54,7 @@ module Func_id = struct
     | Caml_apply n -> Format.asprintf "Caml_apply_%i" n
     | C_import s -> Format.asprintf "C_%s" s
     | Runtime s -> Format.asprintf "R_%s" s
+    | Loop n -> Format.asprintf "%s%i" loop_prefix n
     | Start -> "Start"
 
   let print ppf = function
@@ -62,6 +66,7 @@ module Func_id = struct
     | Caml_apply n -> Format.fprintf ppf "Caml_apply_%i" n
     | C_import s -> Format.fprintf ppf "C_%s" s
     | Runtime s -> Format.fprintf ppf "R_%s" s
+    | Loop n -> Format.fprintf ppf "%s%i" loop_prefix n
     | Start -> Format.pp_print_string ppf "Start"
 
   let of_var_closure_id var =
@@ -111,14 +116,17 @@ end
 module Param = struct
   type t =
     | P of string * int
+    | Local of string
     | Env
 
   let print ppf = function
     | P (name, n) -> Format.fprintf ppf "P(%s_%i)" name n
+    | Local name -> Format.pp_print_string ppf name
     | Env -> Format.fprintf ppf "Env"
 
   let name = function
     | P (name, n) -> Format.asprintf "P_%s_%i" name n
+    | Local name -> name
     | Env -> "Env"
 
   let of_var v =

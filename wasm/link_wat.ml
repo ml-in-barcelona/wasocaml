@@ -55,6 +55,8 @@ let run ?stdout tool args =
   in
   if code <> 0 then raise (Error (Command_failed (tool, code)))
 
+let keep_loops_separate = [ "--no-inline=" ^ Wident.Func_id.loop_prefix ^ "*" ]
+
 let optimize options output ~text =
   let text = if text then [ "-S" ] else [] in
   let graph, oc = Filename.open_temp_file "camlwasm" ".json" in
@@ -64,13 +66,15 @@ let optimize options output ~text =
         output_string oc {|[{"name":"host","root":true,"reaches":[]}]|};
         close_out oc;
         run "wasm-metadce" ~stdout:Filename.null
-          (features @ text @ [ "-f"; graph; output; "-o"; output ]));
-  run "wasm-opt" (features @ options @ text @ [ output; "-o"; output ])
+          (features @ text @ [ "-g"; "-f"; graph; output; "-o"; output ]));
+  run "wasm-opt"
+    (features @ keep_loops_separate @ options @ text @ [ output; "-o"; output ])
 
-let merge files output ~text =
+let merge files output ~text ~names =
   run "wasm-merge"
     ( features
       @ (if text then [ "--emit-text" ] else [])
+      @ (if names then [ "-g" ] else [])
       @ List.concat_map (fun { name; filename } -> [ filename; name ]) files
       @ [ "-o"; output ] )
 
@@ -106,10 +110,11 @@ let remove_outputs output =
 let link (modules : (wasm_compilation_unit * Wat.t option) list) ~output =
   let tmp_files = ref [] in
   let link_output files output ~text =
-    merge files output ~text;
     match wasm_opt_options () with
-    | [] -> ()
-    | options -> optimize options output ~text
+    | [] -> merge files output ~text ~names:false
+    | options ->
+      merge files output ~text ~names:true;
+      optimize options output ~text
   in
   Misc.try_finally
     ~always:(fun () ->
