@@ -291,7 +291,7 @@ module C = struct
     in
     let export =
       match (name : Func_id.t) with
-      | V _ -> [ export (Func_id.name name) ]
+      | V _ | Cannot_raise _ -> [ export (Func_id.name name) ]
       | _ -> []
     in
     let fields =

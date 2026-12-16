@@ -253,6 +253,7 @@ module Conv = struct
     ; catch : (Expr.t list -> Expr.no_return) Static_exception.Map.t
     ; constant_function : bool
     ; recursive_function : bool
+    ; cannot_raise : bool
     ; current_exception_handler : Exceptions.handler
     }
 
@@ -267,11 +268,12 @@ module Conv = struct
     ; catch = Static_exception.Map.empty
     ; constant_function = false
     ; recursive_function = false
+    ; cannot_raise = false
     ; current_exception_handler = Exceptions.toplevel
     }
 
   let enter_function ~top_env ~closure_id ~params ~free_vars ~closure_functions
-      ~constant_function ~recursive_function =
+      ~constant_function ~recursive_function ~cannot_raise =
     let params =
       List.fold_left
         (fun params p -> Variable.Set.add (Parameter.var p) params)
@@ -290,7 +292,13 @@ module Conv = struct
     ; catch = Static_exception.Map.empty
     ; constant_function
     ; recursive_function
-    ; current_exception_handler = Exceptions.function_return
+    ; cannot_raise
+    ; current_exception_handler =
+        (if cannot_raise then
+            Exceptions.escape (fun _ ->
+              Misc.fatal_errorf "%a raises but was expected not to"
+                Closure_id.print closure_id )
+          else Exceptions.function_return)
     }
 
   let bind_catch env catch_id : env * Block_id.t =
@@ -896,19 +904,31 @@ module Conv = struct
       let arity = List.length apply.args in
       State.add_arity arity;
       let func = Func_id.of_closure_id closure_id in
-      let () =
-        let cu = Closure_id.get_compilation_unit closure_id in
-        if not (Compilation_unit.is_current cu) then
-          State.add_func_import
-            { id = closure_id; arity = List.length apply.args }
+      let imported =
+        not
+          (Compilation_unit.is_current
+              (Closure_id.get_compilation_unit closure_id))
       in
+      let cannot_raise =
+        let offsets =
+          if imported then (Compilenv.approx_env ()).wasm_offsets
+          else env.top_env.offsets
+        in
+        Wasm_closure_offsets.cannot_raise offsets closure_id
+      in
+      if imported then
+        State.add_func_import { id = closure_id; arity; cannot_raise };
       let args =
         List.map (conv_var env) apply.args
         @ [ Closure.cast (conv_var env apply.func) ]
       in
       let typ = Type.Var.Func { arity } in
-      Exceptions.function_call_handling env.current_exception_handler ~tail
-        (Call { typ; func; args; tail })
+      if cannot_raise then
+        let tail = tail && env.cannot_raise in
+        Call { typ; func = Cannot_raise func; args; tail }
+      else
+        Exceptions.function_call_handling env.current_exception_handler ~tail
+          (Call { typ; func; args; tail })
 
   let conv_allocated_const_expr (const : Allocated_const.t) : Type.atom * Expr.t
     =
@@ -1059,7 +1079,7 @@ module Conv = struct
 
   let loop_again : Expr.t = I32 1l
 
-  let max_loop_values = 1000
+  let max_loop_values = 500
 
   let rec conv_body (env : top_env) (expr : Flambda.program_body) effects :
     Module.t =
@@ -1353,7 +1373,7 @@ module Conv = struct
     end
 
   and conv_function_declaration ~top_env ~closure_functions ~constant_function
-      function_name (declaration : Flambda.function_declaration) : Decl.t =
+      function_name (declaration : Flambda.function_declaration) : Decl.t list =
     let arity = List.length declaration.params in
     let closure_id = Closure_id.wrap function_name in
     State.add_arity arity;
@@ -1362,23 +1382,43 @@ module Conv = struct
         (fun p -> (Param.of_var (Parameter.var p), ref_eq))
         declaration.params
     in
+    let cannot_raise =
+      Wasm_closure_offsets.cannot_raise top_env.offsets closure_id
+    in
     let env =
       enter_function ~closure_id ~params:declaration.params
         ~free_vars:declaration.free_variables ~closure_functions ~top_env
         ~constant_function
         ~recursive_function:
           (Variable.Set.mem function_name top_env.recursive_functions)
+        ~cannot_raise
     in
     let body = conv_expr ~tail:true env declaration.body in
-    let func =
-      Func.Decl
-        { params = params @ [ (Param.Env, Type.Rvar Type.Var.Env) ]
-        ; body = Exceptions.function_body_value body ref_eq
-        ; type_decl = Some (Func { arity })
+    let params = params @ [ (Param.Env, Type.Rvar Type.Var.Env) ] in
+    let name = Func_id.of_var_closure_id function_name in
+    let typ = Type.Var.Func { arity } in
+    let with_flag body =
+      Decl.Func
+        { name
+        ; descr =
+            Decl
+              { params
+              ; body = Exceptions.function_body_value body ref_eq
+              ; type_decl = Some typ
+              }
         }
     in
-    let name = Func_id.of_var_closure_id function_name in
-    Decl.Func { name; descr = func }
+    if not cannot_raise then [ with_flag body ]
+    else
+      let direct : Func_id.t = Cannot_raise name in
+      let args = List.map (fun (p, _) : Expr.t -> Var (Param p)) params in
+      [ Decl.Func
+          { name = direct
+          ; descr =
+              Decl { params; body = Value [ (body, ref_eq) ]; type_decl = None }
+          }
+      ; with_flag (Call { typ; func = direct; args; tail = false })
+      ]
 
   and conv_expr ~tail (env : env) (expr : Flambda.t) : Expr.t =
     match expr with
@@ -2342,11 +2382,9 @@ module Conv = struct
           let closure_functions = Variable.Map.keys function_decls.funs in
           Variable.Map.fold
             (fun var function_declaration decls ->
-                let decl =
-                  conv_function_declaration ~top_env ~closure_functions var
-                    ~constant_function function_declaration
-                in
-                decl :: decls )
+                conv_function_declaration ~top_env ~closure_functions var
+                  ~constant_function function_declaration
+                @ decls )
             function_decls.funs decls )
       []
       (Flambda_utils.all_sets_of_closures flambda)
@@ -2556,7 +2594,11 @@ module Conv = struct
     Const.Import
       { typ = ref_eq; mut = false; module_; name = WSymbol.export_name sym }
 
-  let func_import ({ id; arity } : Func_import.t) =
+  let func_import_name ({ id; cannot_raise; _ } : Func_import.t) : Func_id.t =
+    let name = Func_id.of_closure_id id in
+    if cannot_raise then Cannot_raise name else name
+
+  let func_import ({ id; arity; cannot_raise } as import : Func_import.t) =
     let module_ =
       Linkage_name.to_string
       @@ Compilation_unit.get_linkage_name (Closure_id.get_compilation_unit id)
@@ -2564,10 +2606,12 @@ module Conv = struct
     let params = List.init arity (fun _ -> ref_eq) @ [ Type.Rvar Env ] in
     Func.Import
       { params
-      ; result = Exceptions.func_result_type [ ref_eq ]
-      ; typ = Some (Func { arity })
+      ; result =
+          (if cannot_raise then [ ref_eq ]
+            else Exceptions.func_result_type [ ref_eq ])
+      ; typ = (if cannot_raise then None else Some (Func { arity }))
       ; module_
-      ; name = Func_id.name (Func_id.of_closure_id id)
+      ; name = Func_id.name (func_import_name import)
       }
 
   let func_1_and_env =
@@ -2682,7 +2726,7 @@ module Conv = struct
     let decls =
       Func_import.Set.fold
         (fun (import : Func_import.t) decls ->
-            let name = Func_id.of_closure_id import.id in
+            let name = func_import_name import in
             let descr = func_import import in
             Decl.Func { name; descr } :: decls )
         !State.func_imports decls
@@ -3188,18 +3232,13 @@ module ToWasm = struct
         in
         let body, result =
           match body with
-          | Value body -> begin
-              match body with
-              | [ (expr, typ) ] -> (conv_expr expr, [ C.result typ ])
-              | _ ->
-                let exprs =
-                  List.map
-                    (fun (expr, typ) -> C.group_block [ typ ] (conv_expr expr))
-                    body
-                in
-                let _, typs = List.split body in
-                (exprs, List.map C.result typs)
-            end
+          | Value body ->
+            let exprs =
+              List.map
+                (fun (expr, typ) -> C.group_block [ typ ] (conv_expr expr))
+                body
+            in
+            (exprs, List.map (fun (_, typ) -> C.result typ) body)
           | No_value body -> (conv_no_value body, [])
           | Return (body, result) ->
             (conv_no_return body, List.map C.result result)
@@ -3261,10 +3300,9 @@ let output_file ~output_prefix ~module_ =
         output_wat ppf module_;
         Format.fprintf ppf "@\n")
 
-let run (flambda : Flambda.program) =
+let run ~offsets (flambda : Flambda.program) =
   State.reset ();
   Conv.loop_functions := [];
-  let offsets = Wasm_closure_offsets.compute flambda in
   let top_env =
     Conv.{ offsets; recursive_functions = recursive_functions flambda }
   in
@@ -3289,8 +3327,8 @@ let run (flambda : Flambda.program) =
   let wasm = Format.asprintf "%a" emit wasm in
   Wat.{ module_ = wasm }
 
-let emit ~to_file ~output_prefix (flambda : Flambda.program) =
-  let r = run flambda in
+let emit ~to_file ~output_prefix ~offsets (flambda : Flambda.program) =
+  let r = run ~offsets flambda in
   if to_file then
     Profile.record_call "output_wasm" (fun () ->
       output_file ~output_prefix ~module_:r.module_  );

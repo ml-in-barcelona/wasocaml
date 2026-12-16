@@ -22,6 +22,7 @@ type function_accessor =
   ; constant : bool
   ; arity : int
   ; set : Set_of_closures_id.t
+  ; cannot_raise : bool
   }
 
 type free_var_accessor =
@@ -47,7 +48,82 @@ type t =
   ; set_of_closures_id_types : set_of_closures_id_type Set_of_closures_id.Map.t
   }
 
-let add_closure_offsets result ~constant
+let primitive_can_raise (prim : Clambda_primitives.primitive) =
+  match prim with
+  | Praise _ | Parrayrefs _ | Parraysets _ | Pbytesrefs | Pstringrefs
+  | Pbytessets | Pstring_load _ | Pbytes_load _ | Pbytes_set _ ->
+    true
+  | Pccall { prim_alloc; _ } -> prim_alloc
+  | _ -> false
+
+type calls =
+  | Can_raise
+  | Only_calls of Closure_id.Set.t
+
+let function_calls ~imported_cannot_raise (decl : Flambda.function_declaration)
+    =
+  let exception Raises in
+  let calls = ref Closure_id.Set.empty in
+  let rec expr ~caught (e : Flambda.t) =
+    match e with
+    | Apply { kind = Direct closure_id; _ } ->
+      if Compilation_unit.is_current (Closure_id.get_compilation_unit closure_id)
+      then calls := Closure_id.Set.add closure_id !calls
+      else if not (imported_cannot_raise closure_id) then raise Raises
+    | Apply { kind = Indirect; _ } | Send _ -> raise Raises
+    | Try_with (body, _, handler) ->
+      expr ~caught:true body;
+      expr ~caught handler
+    | _ ->
+      Flambda_iterators.apply_on_subexpressions (expr ~caught) (named ~caught) e
+  and named ~caught (n : Flambda.named) =
+    match n with
+    | Expr e -> expr ~caught e
+    | Prim (prim, _, _) ->
+      if primitive_can_raise prim && not caught then raise Raises
+    | _ -> ()
+  in
+  match expr ~caught:false decl.body with
+  | () -> Only_calls !calls
+  | exception Raises -> Can_raise
+
+let functions_that_cannot_raise ~imported_cannot_raise program =
+  let calls = ref Closure_id.Map.empty in
+  Flambda_iterators.iter_on_set_of_closures_of_program program
+    ~f:(fun ~constant:_ { function_decls; _ } ->
+      Variable.Map.iter
+        (fun var decl ->
+            calls :=
+              Closure_id.Map.add (Closure_id.wrap var)
+                (function_calls ~imported_cannot_raise decl)
+                !calls )
+        function_decls.funs );
+  let callers = Closure_id.Tbl.create 16 in
+  Closure_id.Map.iter
+    (fun caller calls ->
+        match calls with
+        | Can_raise -> ()
+        | Only_calls callees ->
+          Closure_id.Set.iter
+            (fun callee -> Closure_id.Tbl.add callers callee caller)
+            callees )
+    !calls;
+  let can_raise = Closure_id.Tbl.create 16 in
+  let rec mark closure_id =
+    if not (Closure_id.Tbl.mem can_raise closure_id) then begin
+      Closure_id.Tbl.add can_raise closure_id ();
+      List.iter mark (Closure_id.Tbl.find_all callers closure_id)
+    end
+  in
+  Closure_id.Map.iter
+    (fun closure_id calls ->
+        match calls with Can_raise -> mark closure_id | Only_calls _ -> () )
+    !calls;
+  Closure_id.Set.filter
+    (fun closure_id -> not (Closure_id.Tbl.mem can_raise closure_id))
+    (Closure_id.Map.keys !calls)
+
+let add_closure_offsets result ~constant ~cannot_raise
     ({ function_decls; free_vars } : Flambda.set_of_closures) =
   let is_recursive = Variable.Map.cardinal function_decls.funs > 1 in
   let closure_size = Variable.Map.cardinal free_vars in
@@ -85,6 +161,7 @@ let add_closure_offsets result ~constant
       ; constant
       ; arity
       ; set = function_decls.set_of_closures_id
+      ; cannot_raise = Closure_id.Set.mem closure_id cannot_raise
       }
     in
     let function_accessors =
@@ -115,6 +192,7 @@ let add_closure_offsets result ~constant
         ; arity
         ; constant
         ; recursive_set = true
+        ; cannot_raise = Closure_id.Set.mem closure_id cannot_raise
         }
       in
       let map = Closure_id.Map.add closure_id accessor map in
@@ -150,6 +228,11 @@ let empty =
   ; set_of_closures_id_types = Set_of_closures_id.Map.empty
   }
 
+let cannot_raise t closure_id =
+  match Closure_id.Map.find_opt closure_id t.function_accessors with
+  | Some accessor -> accessor.cannot_raise
+  | None -> false
+
 let merge a b =
   let function_accessors =
     Closure_id.Map.disjoint_union a.function_accessors b.function_accessors
@@ -166,9 +249,13 @@ let merge a b =
 
 let import_for_pack ~pack_units:_ ~pack:_ _t = empty
 
-let compute (program : Flambda.program) =
+let compute ~imported_cannot_raise (program : Flambda.program) =
+  let cannot_raise =
+    functions_that_cannot_raise ~imported_cannot_raise program
+  in
   let state = ref empty in
   Flambda_iterators.iter_on_set_of_closures_of_program program
     ~f:(fun ~constant set_of_closures ->
-      state := add_closure_offsets !state ~constant set_of_closures );
+      state :=
+        add_closure_offsets !state ~constant ~cannot_raise set_of_closures );
   !state

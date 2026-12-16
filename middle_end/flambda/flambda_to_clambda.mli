@@ -37,6 +37,7 @@ type result = {
 *)
 val convert
    : ppf_dump:Format.formatter
+  -> wasm_offsets:Wasm_closure_offsets.t
   -> wasm_contents:Wat.t option
   -> Flambda.program * Export_info.transient
   -> result

@@ -97,12 +97,12 @@ and cmo_magic_number = "Caml1999O031"
 and cma_magic_number = "Caml1999A031"
 and cmx_magic_number =
   if flambda then
-    "Caml1999y031"
+    "Caml1999y131"
   else
     "Caml1999Y031"
 and cmxa_magic_number =
   if flambda then
-    "Caml1999z031"
+    "Caml1999z131"
   else
     "Caml1999Z031"
 and ast_impl_magic_number = "Caml1999M031"

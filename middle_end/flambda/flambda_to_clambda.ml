@@ -713,7 +713,8 @@ type result = {
   exported : Export_info.t;
 }
 
-let convert ~ppf_dump ~wasm_contents (program, exported_transient) : result =
+let convert ~ppf_dump ~wasm_offsets ~wasm_contents
+      (program, exported_transient) : result =
   let current_unit =
     let closures =
       Closure_id.Map.keys (Flambda_utils.make_closure_map program)
@@ -754,9 +755,6 @@ let convert ~ppf_dump ~wasm_contents (program, exported_transient) : result =
       constants_for_instrumentation = Symbol.Map.empty;
       ppf_dump;
     }
-  in
-  let wasm_offsets =
-    Wasm_closure_offsets.compute program
   in
   let expr, structured_constants, preallocated_blocks =
     to_clambda_program t Env.empty Symbol.Map.empty program

@@ -222,17 +222,23 @@ let lambda_to_clambda ~backend ~prefixname ~ppf_dump
   in
   let export = Build_export_info.build_transient ~backend program in
 
+  let wasm_offsets =
+    Wasm_closure_offsets.compute program
+      ~imported_cannot_raise:(fun closure_id ->
+        Wasm_closure_offsets.cannot_raise
+          (Compilenv.approx_env ()).wasm_offsets closure_id)
+  in
   let wasm_contents =
     if not Wstate.enabled then None
     else Some (
       Profile.record_call "emit_wat" (fun () ->
           Emit_wat.emit ~to_file:Wstate.write_unit_wat
-            ~output_prefix:prefixname program))
+            ~output_prefix:prefixname ~offsets:wasm_offsets program))
   in
   let clambda, preallocated_blocks, constants =
     Profile.record_call "backend" (fun () ->
       (program, export)
-      |> Flambda_to_clambda.convert ~ppf_dump ~wasm_contents
+      |> Flambda_to_clambda.convert ~ppf_dump ~wasm_offsets ~wasm_contents
       |> flambda_raw_clambda_dump_if ppf_dump
       |> (fun { Flambda_to_clambda. expr; preallocated_blocks;
                 structured_constants; exported; } ->

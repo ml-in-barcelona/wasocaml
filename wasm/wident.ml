@@ -42,10 +42,11 @@ module Func_id = struct
     | Runtime of string
     | Loop of int
     | Start
+    | Cannot_raise of t
 
   let loop_prefix = "Loop_"
 
-  let name = function
+  let rec name = function
     | V (name, n) -> Format.asprintf "%s_%i" name n
     | Symbol s -> Format.asprintf "%a" Symbol.print s
     | Caml_curry (n, m) ->
@@ -56,8 +57,9 @@ module Func_id = struct
     | Runtime s -> Format.asprintf "R_%s" s
     | Loop n -> Format.asprintf "%s%i" loop_prefix n
     | Start -> "Start"
+    | Cannot_raise t -> name t ^ "!"
 
-  let print ppf = function
+  let rec print ppf = function
     | V (name, n) -> Format.fprintf ppf "%s_%i" name n
     | Symbol s -> Symbol.print ppf s
     | Caml_curry (n, m) ->
@@ -68,6 +70,7 @@ module Func_id = struct
     | Runtime s -> Format.fprintf ppf "R_%s" s
     | Loop n -> Format.fprintf ppf "%s%i" loop_prefix n
     | Start -> Format.pp_print_string ppf "Start"
+    | Cannot_raise t -> Format.fprintf ppf "%a!" print t
 
   let of_var_closure_id var =
     let name, id = Variable.unique_name_id var in

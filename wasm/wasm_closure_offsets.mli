@@ -25,6 +25,7 @@ type function_accessor = private
   ; constant : bool
   ; arity : int
   ; set : Set_of_closures_id.t
+  ; cannot_raise : bool
   }
 
 type free_var_accessor = private
@@ -57,4 +58,7 @@ val merge : t -> t -> t
 val import_for_pack :
   pack_units:Compilation_unit.Set.t -> pack:Compilation_unit.t -> t -> t
 
-val compute : Flambda.program -> t
+val cannot_raise : t -> Closure_id.t -> bool
+
+val compute :
+  imported_cannot_raise:(Closure_id.t -> bool) -> Flambda.program -> t

@@ -94,9 +94,13 @@ module Func_import = struct
     type t =
       { id : Closure_id.t
       ; arity : int
+      ; cannot_raise : bool
       }
 
-    let compare a b = Closure_id.compare a.id b.id
+    let compare a b =
+      match Closure_id.compare a.id b.id with
+      | 0 -> Bool.compare a.cannot_raise b.cannot_raise
+      | order -> order
   end
 
   include M
