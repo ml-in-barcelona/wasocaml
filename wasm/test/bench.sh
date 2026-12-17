@@ -57,7 +57,7 @@ for file in "$@"; do
     { echo "$name: compilation failed, see $OUT/$name/compile.log" >&2; exit 1; }
   time_runs --warmup 1 --runs "$RUNS" --export-json "$OUT/$name.json" \
     -n "OCaml native" "$OUT/$name/a.out" \
-    -n "Wasocaml" "$NODE --stack-size=8000 $here/main_node.mjs $OUT/$name/a.out.wasm"
+    -n "Wasocaml" "$NODE $here/main_node.mjs $OUT/$name/a.out.wasm"
   jq -r --arg name "$name" --argjson startup "$startup" '
     [.results[].median] as [$native, $wasm]
     | [$name, $native * 1000, $wasm * 1000, ($wasm - $startup) / $native]

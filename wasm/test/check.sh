@@ -80,7 +80,7 @@ check() {
   fi
   timeout 300 ./a.out > native.out 2> native.err
   native=$?
-  timeout 300 "$NODE" --stack-size=8000 "$here/main_node.mjs" ./a.out.wasm \
+  timeout 300 "$NODE" "$here/main_node.mjs" ./a.out.wasm \
     > wasm.out 2> wasm.err
   wasm=$?
   if [ $native -eq 124 ] || [ $wasm -eq 124 ]; then

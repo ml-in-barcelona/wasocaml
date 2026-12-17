@@ -29,6 +29,12 @@ Wasocaml
   exception.
   (David Sancho Moreno)
 
+- `wasm/test/main_node.mjs` runs a program with a stack of 1 GB, as native
+  OCaml 5 allows, or of the size given by `--stack-size`. A stack overflow
+  prints `Fatal error: exception Stack_overflow` and exits with code 2. It
+  still cannot be caught: V8 does not let Wasm catch it.
+  (David Sancho Moreno)
+
 OCaml 5.5.2
 -----------
 

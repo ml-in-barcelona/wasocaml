@@ -51,7 +51,7 @@ file.wasm file.wat
 Run the program with Node, from this repository. Node 22 is enough, except for programs that use effects, which need Node 25 or later:
 
 ```shell-session
-$ node --stack-size=8000 wasm/test/main_node.mjs path/to/file.wasm
+$ node wasm/test/main_node.mjs path/to/file.wasm
 ```
 
 The `.o`, `.a` and `.cmxs` files are empty. Build tools expect them, and Wasm does not need them.
@@ -81,7 +81,7 @@ $ wasm/test/check.sh -o ~/wasocaml/bin/ocamlopt
 - Programs that need their own C code, Unix or threads do not link. The options `-pack` and `-output-obj` are not supported.
 - Backtraces are empty.
 - `ocamlopt -config` describes the machine that runs the compiler, not Wasm: it gives 63 for `int_size`.
-- Stack overflow ends the program and cannot be caught. Deep recursion, as in `wasm/test/kb.ml`, needs more stack than a browser gives by default.
+- `Stack_overflow` cannot be caught: V8 does not let Wasm catch it. In Node, `wasm/test/main_node.mjs` gives a stack of 1 GB, as native OCaml 5 does, and reports an overflow as native does. Deep recursion, as in `wasm/test/kb.ml`, needs more stack than a browser gives by default.
 - The npm build of `wasm-opt` can run out of stack on a function with a chain of more than about 300 definitions that use each other. Set `WASM_OPT=0` to link such a program.
 - Weak references and ephemerons keep their values alive, and finalisers never run.
 - `1. ** nan` is `1.`, where native code gives `nan`.
