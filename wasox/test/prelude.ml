@@ -1,0 +1,19 @@
+external ( + ) : int -> int -> int = "%addint"
+external ( - ) : int -> int -> int = "%subint"
+external ( * ) : int -> int -> int = "%mulint"
+external ( / ) : int -> int -> int = "%divint"
+external ( < ) : int -> int -> bool = "%lessthan"
+external ( = ) : int -> int -> bool = "%equal"
+external ( +. ) : float -> float -> float = "%addfloat"
+external ( -. ) : float -> float -> float = "%subfloat"
+external ( *. ) : float -> float -> float = "%mulfloat"
+external float_of_int : int -> float = "%floatofint"
+external box : float# -> float = "%box_float"
+external unbox : float -> float# = "%unbox_float"
+external make_vect : int -> 'a -> 'a array = "caml_make_vect"
+external unsafe_get : 'a array -> int -> 'a = "%array_unsafe_get"
+external unsafe_set : 'a array -> int -> 'a -> unit = "%array_unsafe_set"
+external print_int : (int[@untagged]) -> unit = "wasox_print_int_byte" "wasox_print_int" [@@noalloc]
+external print_float : (float[@unboxed]) -> unit = "wasox_print_float_byte" "wasox_print_float" [@@noalloc]
+external arg : unit -> (int[@untagged]) = "wasox_arg_byte" "wasox_arg" [@@noalloc]
+type 'a r = { mutable c : 'a }

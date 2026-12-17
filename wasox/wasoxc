@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+src=$1 out=${2:-${1%.ml}.wasm}
+"$here/wasox.exe" "$src"
+wat=${src%.ml}.wat
+FEATURES="--enable-gc --enable-reference-types --enable-tail-call --enable-multivalue --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-exception-handling"
+if [ "${WASM_OPT:-1}" = 0 ]; then wasm-as $FEATURES "$wat" -o "$out"
+else wasm-opt $FEATURES -O2 "$wat" -o "$out"; fi

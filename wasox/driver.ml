@@ -1,0 +1,38 @@
+module Backend = struct
+  let backend = Compile_common.Native
+  let supports_metaprogramming = false
+  let ext_asm = ".wat"
+  let ext_obj = ".o"
+  let ext_lib = ".a"
+  let ext_flambda_obj = ".cmx"
+  let ext_flambda_lib = ".cmxa"
+  let default_executable_name = "a.wasm"
+  let link _ _ _ ~cached_genfns_imports:_ ~genfns:_ ~units_tolink:_ ~uses_eval:_
+      ~quoted_cmi:_ ~quoted_cmx:_ ~ppf_dump:_ = failwith "link"
+  let link_shared _ _ ~genfns:_ ~units_tolink:_ ~ppf_dump:_ = failwith "link_shared"
+  let emit = None
+  let link_partial _ _ = failwith "link_partial"
+  let create_archive _ _ = failwith "archive"
+  let support_files_for_eval () = []
+  let set_load_path_for_eval () = ()
+  let compile_implementation ~keep_symbol_tables:_ ~sourcefile:_ ~prefixname
+      ~ppf_dump program =
+    let r =
+      Flambda2.lambda_to_flambda ~ppf_dump ~prefixname
+        ~machine_width:Target_system.Machine_width.Sixty_four program
+    in
+    if Sys.getenv_opt "WASOX_DUMP" <> None then
+      Format.printf "%a@." Flambda2_terms.Flambda_unit.print r.Flambda2.flambda;
+    Wasox_emit.unit ~output:(prefixname ^ ".wat") r.Flambda2.flambda
+end
+
+module C = Optcompile.Make (Backend)
+
+let () =
+  Clflags.set_target Native; Clflags.nopervasives := true; Clflags.no_std_include := true;
+  Clflags.set_o3 ();
+  Compmisc.init_path ();
+  let src = Sys.argv.(1) in
+  try C.implementation ~start_from:Clflags.Compiler_pass.Parsing ~source_file:src
+    ~output_prefix:(Filename.remove_extension src) ~keep_symbol_tables:false
+  with e -> Location.report_exception Format.err_formatter e; exit 2

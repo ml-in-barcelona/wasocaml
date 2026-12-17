@@ -1,0 +1,4 @@
+*.cm[iox]
+*.o
+wasox.exe
+test/_build/
