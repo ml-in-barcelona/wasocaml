@@ -152,3 +152,22 @@ let () =
   print_endline (String.escaped (Bytes.to_string b));
   attempt "Bytes.create -1" (fun () -> Bytes.length (Bytes.create (id (-1))));
   attempt "Bytes.sub" (fun () -> Bytes.length (Bytes.sub b 8 3))
+
+let () =
+  let too_long name max create =
+    attempt name (fun () -> create (id max + 1); 0) in
+  too_long "Array.make too long" Sys.max_array_length (fun n ->
+    ignore (id (Array.make n 0)));
+  too_long "Array.make too long, floats" Sys.max_floatarray_length (fun n ->
+    ignore (id (Array.make n 0.)));
+  too_long "Float.Array.create too long" Sys.max_floatarray_length (fun n ->
+    ignore (id (Float.Array.create n)));
+  too_long "Float.Array.make too long" Sys.max_floatarray_length (fun n ->
+    ignore (id (Float.Array.make n 0.)));
+  too_long "Bytes.create too long" Sys.max_string_length (fun n ->
+    ignore (id (Bytes.create n)));
+  let buffer = Buffer.create 16 in
+  let chunk = String.make 1_000_000 'x' in
+  for _ = 1 to 20 do Buffer.add_string buffer chunk done;
+  attempt "long buffer" (fun () -> Buffer.length buffer);
+  attempt "long array" (fun () -> Array.length (Array.make 5_000_000 0))

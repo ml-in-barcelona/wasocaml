@@ -114,12 +114,16 @@ let random () =
   ignore (Random.State.bits64 t);
   check "different states" (s <> t && compare s t = - (compare t s))
 
+let int64s_length : (int64, _, _) Bigarray.Array1.t -> int =
+  Bigarray.Array1.dim
+
 let bigarrays () =
   let open Bigarray in
   let a = Array1.init Int64 C_layout 4 Int64.of_int in
   let b = Array1.create Int64 C_layout 4 in
   Array1.blit a b;
   check "bigarray" (a = b && Array1.dim a = 4 && a.{3} = 3L);
+  check "bigarray length" (int64s_length a = 4);
   Array1.fill b 7L;
   check "bigarray fill" (b.{0} = 7L && b.{3} = 7L && compare a b < 0);
   check "bigarray kind"

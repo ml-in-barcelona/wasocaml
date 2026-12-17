@@ -421,8 +421,7 @@ let rec close t env (lam : Lambda.lambda) : Flambda.t =
       | Big_endian -> cst lambda_const_bool Backend.big_endian
       | Word_size -> cst lambda_const_int (8*Backend.size_int)
       | Int_size -> cst lambda_const_int (8*Backend.size_int - 1)
-      | Max_wosize ->
-          cst lambda_const_int ((1 lsl ((8*Backend.size_int) - 10)) - 1)
+      | Max_wosize -> cst lambda_const_int 134_217_723
       | Ostype_unix ->
           cst lambda_const_bool (String.equal Config.target_os_type "Unix")
       | Ostype_win32 ->

@@ -178,6 +178,8 @@ let empty : t = {
 let empty_with_wasm wasm_contents =
   { empty with wasm_contents }
 
+let without_wasm t = { t with wasm_contents = None }
+
 let opaque_transient ~compilation_unit ~root_symbol : transient =
   let export_id = Export_id.create compilation_unit in
   let values =

@@ -116,6 +116,8 @@ val empty : t
 
 val empty_with_wasm : Wat.t option -> t
 
+val without_wasm : t -> t
+
 val opaque_transient
   : compilation_unit:Compilation_unit.t
   -> root_symbol:Symbol.t
