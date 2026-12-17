@@ -18,6 +18,11 @@ Wasocaml
 - Support effects in Wasm, with JavaScript promise integration.
   (David Sancho Moreno)
 
+- A change to the implementation of a module compiled with `-opaque` no
+  longer requires its users to be recompiled. The checksum of a `.cmx` file
+  leaves out the Wasm code it holds.
+  (David Sancho Moreno)
+
 OCaml 5.5.2
 -----------
 
