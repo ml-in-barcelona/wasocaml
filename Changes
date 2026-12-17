@@ -2,8 +2,8 @@ Wasocaml
 --------
 
 - #1: Fix wrong results in the Wasm backend, complete its runtime, and add
-  Wasm regression tests and continuous integration. `WASM_OPT` sets the
-  options of wasm-opt.
+  Wasm regression tests and continuous integration, which keeps the
+  outputs of a failed comparison. `WASM_OPT` sets the options of wasm-opt.
   (David Sancho Moreno)
 
 - Update from OCaml 4.14.1 to OCaml 5.5.2. `Domain.spawn` raises an
@@ -16,6 +16,11 @@ Wasocaml
   (David Sancho Moreno)
 
 - Support effects in Wasm, with JavaScript promise integration.
+  (David Sancho Moreno)
+
+- A change to the implementation of a module compiled with `-opaque` no
+  longer requires its users to be recompiled. The checksum of a `.cmx` file
+  leaves out the Wasm code it holds.
   (David Sancho Moreno)
 
 - Fix a crash of the compiler on functions that return the length of a

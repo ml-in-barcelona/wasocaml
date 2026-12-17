@@ -58,3 +58,5 @@ jobs:
           path: |
             ${{ runner.temp }}/check*/**/*.log
             ${{ runner.temp }}/check*/**/*.err
+            ${{ runner.temp }}/check*/**/native.out
+            ${{ runner.temp }}/check*/**/wasm.out

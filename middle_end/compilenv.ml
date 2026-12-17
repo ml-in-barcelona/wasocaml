@@ -366,8 +366,16 @@ let write_unit_info info filename =
   let oc = open_out_bin filename in
   output_string oc cmx_magic_number;
   output_value oc info;
-  flush oc;
-  let crc = Digest.BLAKE128.file filename in
+  let without_wasm =
+    match info.ui_export_info with
+    | Flambda e ->
+      { info with ui_export_info = Flambda (Export_info.without_wasm e) }
+    | Clambda _ -> info
+  in
+  let crc =
+    Digest.BLAKE128.string
+      (cmx_magic_number ^ Marshal.to_string without_wasm [])
+  in
   Digest.BLAKE128.output oc crc;
   close_out oc
 
