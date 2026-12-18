@@ -30,9 +30,11 @@ module C = Optcompile.Make (Backend)
 
 let () =
   Clflags.set_target Native; Clflags.nopervasives := true; Clflags.no_std_include := true;
+  Clflags.Opt_flag_handler.set Oxcaml_flags.opt_flag_handler;
   Clflags.set_o3 ();
-  Compmisc.init_path ();
-  let src = Sys.argv.(1) in
+  let src = Sys.argv.(1) and output_prefix = Sys.argv.(2) in
+  Clflags.no_cwd := true;
+  Clflags.include_dirs := [{ path = Filename.dirname output_prefix; cmx_guaranteed = false }];
   try C.implementation ~start_from:Clflags.Compiler_pass.Parsing ~source_file:src
-    ~output_prefix:(Filename.remove_extension src) ~keep_symbol_tables:false
+    ~output_prefix ~keep_symbol_tables:false
   with e -> Location.report_exception Format.err_formatter e; exit 2
