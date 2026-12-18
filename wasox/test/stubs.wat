@@ -20,4 +20,11 @@
       (ref.i31 (i32.const 0)))
 
    (func (export "wasox_arg_byte") (param (ref eq)) (result (ref eq))
-      (ref.i31 (i32.wrap_i64 (call $js_arg)))))
+      (local $l i64)
+      (local.set $l
+         (i64.shr_s (i64.shl (call $js_arg) (i64.const 1)) (i64.const 1)))
+      (if (result (ref eq))
+          (i64.lt_u (i64.add (local.get $l) (i64.const 0x40000000))
+             (i64.const 0x80000000))
+         (then (ref.i31 (i32.wrap_i64 (local.get $l))))
+         (else (struct.new $ocaml_large_int (local.get $l))))))
