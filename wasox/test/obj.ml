@@ -1,0 +1,70 @@
+external magic : 'a -> 'b = "%identity"
+external raise : exn -> 'a = "%raise"
+external obj_tag : 'a -> int = "caml_obj_tag"
+external dup : 'a -> 'a = "caml_obj_dup"
+external with_tag : int -> 'a -> 'a = "caml_obj_with_tag"
+external obj_block : int -> int -> 'a = "caml_obj_block"
+external size : 'a -> int = "%obj_size"
+external field0 : 'a -> 'b = "%field0"
+external set_field0 : 'a -> 'b -> unit = "%setfield0"
+external hash : int -> int -> int -> 'a -> int = "caml_hash_exn"
+external compare : 'a -> 'a -> (int32[@unboxed]) = "caml_compare_byte" "caml_compare"
+external string_length : string -> int = "%string_length"
+external register : string -> 'a -> unit = "caml_register_named_value"
+external to_forcing : 'a -> int = "caml_lazy_update_to_forcing"
+external to_forward : 'a -> unit = "caml_lazy_update_to_forward"
+type m = { id : int; mutable f : float# }
+type fr = { x : float; y : float }
+type h = { a : int; b : string; c : int option }
+let[@inline never] force (l : 'a lazy_t) : 'a =
+  let t = obj_tag l in
+  if t = 250 then field0 l
+  else if t = 246 then (
+    if to_forcing l = 0 then (
+      let f : unit -> 'a = field0 l in
+      set_field0 l 0;
+      let v = f () in
+      set_field0 l v;
+      to_forward l;
+      v)
+    else raise Not_found)
+  else magic l
+let[@inline never] adder k = fun x -> x + k
+let[@inline never] add2 k = fun x y -> x + y * k
+let () =
+  let n = arg () in
+  register "Printexc.handle_uncaught_exception" (fun e _ ->
+      match e with
+      | Invalid_argument s -> print_int (string_length s)
+      | _ -> print_int (-1));
+  let f = adder n and g = add2 n in
+  print_int (obj_tag f);
+  print_int (obj_tag g);
+  print_int (obj_tag (g 1));
+  print_int ((dup f) 5);
+  print_int ((dup g) 5 6);
+  let m = { id = n; f = #2.5 } in
+  print_int (obj_tag m);
+  print_int (obj_tag { x = 1.5; y = float_of_int n });
+  let s = Some (n, n) in
+  let s' = dup s in
+  print_int (obj_tag s');
+  print_int (match s' with Some (a, _) -> a | None -> 0);
+  let t = with_tag 3 s in
+  print_int (obj_tag t);
+  print_int (size t);
+  let b = obj_block 5 n in
+  print_int (obj_tag b);
+  print_int (size b);
+  print_int (hash 10 100 0 { a = n; b = "hello"; c = Some 7 });
+  print_int (hash 10 100 0 (n, "x"));
+  let cnt = { c = 0 } in
+  let l : int lazy_t = obj_block 246 1 in
+  set_field0 l (fun () -> cnt.c <- cnt.c + 1; n * 3);
+  print_int (obj_tag l);
+  print_int (force l);
+  print_int (obj_tag l);
+  print_int (force l);
+  print_int cnt.c;
+  print_int (force (magic 4 : int lazy_t));
+  let _ = compare f (adder n) in ()

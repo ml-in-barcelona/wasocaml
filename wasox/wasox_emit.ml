@@ -154,8 +154,12 @@ let symbol_global s =
         (Linkage_name.to_string (Symbol.linkage_name s)) name
     else if
       not (Compilation_unit.equal (Symbol.compilation_unit s) (Option.get !current_unit))
-    then unsupported "symbol %a from another compilation unit" Symbol.print s
-    else Printf.bprintf buf_globals "  (global %s (mut eqref) (ref.null eq))\n" name);
+    then
+      Printf.bprintf buf_imports "  (import \"OCaml\" \"%s\" (global %s (mut eqref)))\n"
+        (Linkage_name.to_string (Symbol.linkage_name s)) name
+    else
+      Printf.bprintf buf_globals "  (global %s (export \"%s\") (mut eqref) (ref.null eq))\n"
+        name (Linkage_name.to_string (Symbol.linkage_name s)));
   name
 
 let code_name code_id =
@@ -1813,11 +1817,12 @@ let unit ~output flambda_unit =
     (List.rev st.locals);
   output_string oc (Buffer.contents st.b);
   output_string oc "  )\n";
-  output_string oc
-    "  (func (export \"main\") (local $e eqref)\n\
+  Printf.fprintf oc
+    "  (func (export \"%s.init\") (local $e eqref)\n\
     \    call $init\n\
     \    local.set $e\n\
     \    drop\n\
-    \    (if (i32.eqz (ref.is_null (local.get $e))) (then (unreachable))))\n";
+    \    (if (i32.eqz (ref.is_null (local.get $e))) (then (unreachable))))\n"
+    (Linkage_name.to_string (Symbol.linkage_name (Flambda_unit.module_symbol flambda_unit)));
   output_string oc ")\n";
   close_out oc

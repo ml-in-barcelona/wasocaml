@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+opaque=; [ "${1:-}" = -opaque ] && { opaque=-opaque; shift; }
 src=$1 name=$(basename "${1%.ml}")
 out=${2:-$(dirname "$src")/_wasox/$name.wasm}
 dir=$(dirname "$out")
@@ -8,7 +9,7 @@ mkdir -p "$dir"
 if [ "$(cd "$dir" && pwd -P)" = "$(cd "$(dirname "$src")" && pwd -P)" ]; then
   echo "wasoxc: $out must not be in the source directory, where native .cmi/.cmx files go" >&2; exit 2
 fi
-"$here/wasox.exe" "$src" "$dir/$name"
+"$here/wasox.exe" $opaque "$src" "$dir/$name"
 wat=$dir/$name.wat
 FEATURES="--enable-gc --enable-reference-types --enable-tail-call --enable-multivalue --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-exception-handling"
 if [ "${WASM_OPT:-1}" = 0 ]; then wasm-as $FEATURES "$wat" -o "$out"

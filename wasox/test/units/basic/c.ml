@@ -1,0 +1,14 @@
+external raise : exn -> 'a = "%raise"
+let () = print_int A.cell.c
+let () = print_int (B.add3 (arg ()))
+let () = print_int (A.apply (fun x -> x * 2) 21)
+let () = print_int (try B.g 0 with B.F n -> n | Not_found -> 0)
+let () = print_int (try B.g 0 + 1 with A.E _ -> 1 | B.F n -> n + 2)
+let () = print_int (try B.g (arg ()) with Not_found -> 77)
+let () = print_int (try raise (A.E 9) with A.E n -> n)
+let () = print_int (try A.apply A.fail 4 with A.E n -> n * 3)
+let () = A.p.x <- unbox (box A.p.x +. 1.0)
+let () = print_float (box A.p.x)
+let () = print_int A.p.id
+let () = print_float (A.mk 1.5 2.0)
+let () = print_float (A.apply (A.mk (float_of_int (arg ()))) 0.25)

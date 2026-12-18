@@ -7,5 +7,9 @@ const env = {
 };
 const ops = await WebAssembly.instantiate(readFileSync(new URL('env.wasm', import.meta.url)));
 Object.assign(env, ops.instance.exports);
-const { instance } = await WebAssembly.instantiate(readFileSync(process.argv[2]), { env });
-instance.exports.main();
+const OCaml = {};
+for (const file of process.argv.slice(2)) {
+  const { instance } = await WebAssembly.instantiate(readFileSync(file), { env, OCaml });
+  Object.assign(OCaml, instance.exports);
+  Object.entries(instance.exports).find(([k]) => k.endsWith('.init'))[1]();
+}
