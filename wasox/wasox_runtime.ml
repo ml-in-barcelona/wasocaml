@@ -2,7 +2,12 @@ let provided =
   [ "caml_make_vect"; "caml_make_unboxed_float64_vect"; "caml_make_unboxed_int64_vect";
     "caml_fresh_oo_id"; "caml_make_untagged_int_vect"; "caml_make_unboxed_nativeint_vect";
     "caml_make_unboxed_int32_vect"; "caml_make_unboxed_float32_vect";
-    "caml_make_untagged_int16_vect"; "caml_make_untagged_int8_vect" ]
+    "caml_make_untagged_int16_vect"; "caml_make_untagged_int8_vect";
+    "caml_make_unboxed_vec128_vect" ]
+
+let i32_results =
+  [ "caml_compare"; "caml_equal"; "caml_notequal"; "caml_lessthan"; "caml_lessequal";
+    "caml_greaterthan"; "caml_greaterequal" ]
 
 let padded =
   [ "$int8_array", 8, 16, "caml_make_untagged_int8_vect";
@@ -153,6 +158,8 @@ let funcs =
     (array.new_default $int_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
   (func $caml_make_unboxed_nativeint_vect (param $len eqref) (result eqref)
     (array.new_default $nativeint_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
+  (func $caml_make_unboxed_vec128_vect (param $len eqref) (result eqref)
+    (array.new_default $vec128_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
 |}
   ^ String.concat ""
       (List.map
@@ -184,3 +191,5 @@ let funcs =
     (global.set $oo_id (i32.add (global.get $oo_id) (i32.const 1)))
     (ref.i31 (global.get $oo_id)))
 |}
+
+let tag_module = "(module\n" ^ types ^ imports ^ funcs ^ "  (export \"get_tag\" (func $get_tag)))\n"

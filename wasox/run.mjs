@@ -4,6 +4,8 @@ const env = {
   wasox_print_int: (n) => { out(`${n}\n`); return 0; },
   wasox_print_float: (f) => { const d = new DataView(new ArrayBuffer(8)); d.setFloat64(0, f); out(`${d.getBigInt64(0)}\n`); return 0; },
   wasox_arg: () => BigInt(process.env.WASOX_ARG ?? 0),
+  javascript_exception: WebAssembly.JSTag,
+  caml_wrap_exception: (e) => { throw e; },
 };
 const ops = await WebAssembly.instantiate(readFileSync(new URL('env.wasm', import.meta.url)));
 Object.assign(env, ops.instance.exports);

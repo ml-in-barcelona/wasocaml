@@ -5,10 +5,16 @@ external dup : 'a -> 'a = "caml_obj_dup"
 external with_tag : int -> 'a -> 'a = "caml_obj_with_tag"
 external obj_block : int -> int -> 'a = "caml_obj_block"
 external size : 'a -> int = "%obj_size"
-external field0 : 'a -> 'b = "%field0"
-external set_field0 : 'a -> 'b -> unit = "%setfield0"
+external field : 'a -> int -> 'b = "%obj_field"
+external set_field : 'a -> int -> 'b -> unit = "%obj_set_field"
 external hash : int -> int -> int -> 'a -> int = "caml_hash_exn"
-external compare : 'a -> 'a -> (int32[@unboxed]) = "caml_compare_byte" "caml_compare"
+external compare : 'a -> 'a -> int = "%compare"
+external equal : 'a -> 'a -> bool = "%equal"
+external notequal : 'a -> 'a -> bool = "%notequal"
+external lessthan : 'a -> 'a -> bool = "%lessthan"
+external lessequal : 'a -> 'a -> bool = "%lessequal"
+external greaterthan : 'a -> 'a -> bool = "%greaterthan"
+external greaterequal : 'a -> 'a -> bool = "%greaterequal"
 external string_length : string -> int = "%string_length"
 external register : string -> 'a -> unit = "caml_register_named_value"
 external to_forcing : 'a -> int = "caml_lazy_update_to_forcing"
@@ -18,13 +24,13 @@ type fr = { x : float; y : float }
 type h = { a : int; b : string; c : int option }
 let[@inline never] force (l : 'a lazy_t) : 'a =
   let t = obj_tag l in
-  if t = 250 then field0 l
+  if t = 250 then field l 0
   else if t = 246 then (
     if to_forcing l = 0 then (
-      let f : unit -> 'a = field0 l in
-      set_field0 l 0;
+      let f : unit -> 'a = field l 0 in
+      set_field l 0 0;
       let v = f () in
-      set_field0 l v;
+      set_field l 0 v;
       to_forward l;
       v)
     else raise Not_found)
@@ -59,12 +65,28 @@ let () =
   print_int (hash 10 100 0 { a = n; b = "hello"; c = Some 7 });
   print_int (hash 10 100 0 (n, "x"));
   let cnt = { c = 0 } in
-  let l : int lazy_t = obj_block 246 1 in
-  set_field0 l (fun () -> cnt.c <- cnt.c + 1; n * 3);
+  let l = lazy (cnt.c <- cnt.c + 1; n * 3) in
   print_int (obj_tag l);
   print_int (force l);
   print_int (obj_tag l);
   print_int (force l);
   print_int cnt.c;
   print_int (force (magic 4 : int lazy_t));
+  let x = float_of_int n in
+  let fl = lazy x in
+  print_int (obj_tag fl);
+  print_float (force fl);
+  let t1 = (n, "abc", Some 1.5) and t2 = (n, "abd", None) in
+  print_int (compare t1 t2);
+  print_int (compare t2 t1);
+  print_int (compare t1 t1);
+  print_int (compare "abc" "abd");
+  print_int (compare 2.5 x);
+  let b v = print_int (if v then 1 else 0) in
+  b (equal t1 (n, "abc", Some 1.5));
+  b (notequal t1 t2);
+  b (lessthan t1 t2);
+  b (lessequal t2 t1);
+  b (greaterthan t2 t1);
+  b (greaterequal t1 t1);
   let _ = compare f (adder n) in ()

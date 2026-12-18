@@ -33,6 +33,7 @@
    (import "effect" "caml_is_continuation"
       (func $caml_is_continuation (param (ref eq)) (result i32)))
    (import "fail" "ocaml_exception" (tag $ocaml_exception (param (ref eq))))
+   (import "wasox_tag" "get_tag" (func $wasox_get_tag (param eqref) (result i32)))
 
    (type $block (array (mut (ref eq))))
    (type $bytes (array (mut i8)))
@@ -64,15 +65,42 @@
          (result eqref eqref)))
    (type $closure_4 (sub $closure (struct (field (ref $apply1)) (field (ref $fun_4)))))
 
+   (type $wasox_copy (func (param (ref eq)) (param i32) (param eqref) (result eqref)))
+   (type $wasox_arity (func (param (ref eq)) (result i32)))
+   (type $copies (struct (field (ref $wasox_copy)) (field (ref null $copies))))
+   (type $arities (struct (field (ref $wasox_arity)) (field (ref null $arities))))
+   (global $copies (mut (ref null $copies)) (ref.null $copies))
+   (global $arities (mut (ref null $arities)) (ref.null $arities))
+
+   (func (export "wasox_register_copy") (param $f (ref $wasox_copy))
+      (global.set $copies (struct.new $copies (local.get $f) (global.get $copies))))
+
+   (func (export "wasox_register_arity") (param $f (ref $wasox_arity))
+      (global.set $arities (struct.new $arities (local.get $f) (global.get $arities))))
+
+   (func $copy_mixed
+      (param $v (ref eq)) (param $tg i32) (param $dst eqref) (result (ref eq))
+      (local $l (ref null $copies)) (local $res eqref)
+      (local.set $l (global.get $copies))
+      (loop $next
+         (if (i32.eqz (ref.is_null (local.get $l)))
+            (then
+               (local.set $res
+                  (call_ref $wasox_copy (local.get $v) (local.get $tg) (local.get $dst)
+                     (struct.get $copies 0 (local.get $l))))
+               (if (i32.eqz (ref.is_null (local.get $res)))
+                  (then (return (ref.as_non_null (local.get $res)))))
+               (local.set $l (struct.get $copies 1 (local.get $l)))
+               (br $next))))
+      (call $caml_failwith (global.get $mixed_dup_not_implemented))
+      (ref.i31 (i32.const 0)))
+
    (global $forcing_tag i32 (i32.const 244))
    (global $cont_tag (export "cont_tag") i32 (i32.const 245))
    (global $lazy_tag (export "lazy_tag") i32 (i32.const 246))
-   (global $closure_tag i32 (i32.const 247))
    (global $object_tag (export "object_tag") i32 (i32.const 248))
    (global $forward_tag (export "forward_tag") i32 (i32.const 250))
    (global $abstract_tag (export "abstract_tag") i32 (i32.const 251))
-   (global $string_tag i32 (i32.const 252))
-   (global $float_tag i32 (i32.const 253))
    (global $double_array_tag (export "double_array_tag") i32 (i32.const 254))
    (global $custom_tag i32 (i32.const 255))
 
@@ -109,9 +137,20 @@
       (ref.test (ref $closure) (local.get $v)))
 
    (func $arity (param $v (ref eq)) (result i32)
+      (local $l (ref null $arities)) (local $n i32)
       (if (ref.test (ref $closure_2) (local.get $v)) (then (return (i32.const 2))))
       (if (ref.test (ref $closure_3) (local.get $v)) (then (return (i32.const 3))))
       (if (ref.test (ref $closure_4) (local.get $v)) (then (return (i32.const 4))))
+      (local.set $l (global.get $arities))
+      (loop $next
+         (if (i32.eqz (ref.is_null (local.get $l)))
+            (then
+               (local.set $n
+                  (call_ref $wasox_arity (local.get $v)
+                     (struct.get $arities 0 (local.get $l))))
+               (if (local.get $n) (then (return (local.get $n))))
+               (local.set $l (struct.get $arities 1 (local.get $l)))
+               (br $next))))
       (i32.const 1))
 
    (func (export "caml_is_last_arg")
@@ -165,6 +204,11 @@
       (param $dummy (ref eq)) (param $newval (ref eq)) (result (ref eq))
       (local $dst (ref $block)) (local $fdst (ref $float_array))
       (local $src (ref $block))
+      (if (ref.test (ref $mixed) (local.get $dummy))
+         (then
+            (drop (call $copy_mixed (local.get $newval) (i32.const 0)
+               (local.get $dummy)))
+            (return (ref.i31 (i32.const 0)))))
       (drop (block $not_block (result (ref eq))
          (local.set $dst
             (br_on_cast_fail $not_block (ref eq) (ref $block)
@@ -274,7 +318,10 @@
       (if (call $caml_is_closure (local.get $v))
          (then (return (local.get $v))))
       (if (ref.test (ref $mixed) (local.get $v))
-         (then (call $caml_failwith (global.get $mixed_dup_not_implemented))))
+         (then
+            (return_call $copy_mixed (local.get $v)
+               (struct.get $mixed 0 (ref.cast (ref $mixed) (local.get $v)))
+               (ref.null eq))))
       (drop (block $not_f32 (result (ref eq))
          (local.set $a_f32 (br_on_cast_fail $not_f32 (ref eq) (ref $float32_array) (local.get $v)))
          (local.set $len (array.len (local.get $a_f32)))
@@ -338,6 +385,13 @@
    (func (export "caml_obj_with_tag")
       (param $tg (ref eq)) (param $v (ref eq)) (result (ref eq))
       (local $res (ref eq))
+      (if (ref.test (ref $mixed) (local.get $v))
+         (then
+            (return_call $copy_mixed (local.get $v)
+               (@if $portable-int
+               (@then (i32.wrap_i64 (call $portable_int_val (local.get $tg))))
+               (@else (i31.get_u (ref.cast (ref i31) (local.get $tg)))))
+               (ref.null eq))))
       (local.set $res (call $caml_obj_dup (local.get $v)))
       (array.set $block (ref.cast (ref $block) (local.get $res)) (i32.const 0)
          (local.get $tg))
@@ -375,17 +429,9 @@
       (array.set $block (local.get $res) (i32.const 0) (local.get $tg))
       (local.get $res))
 
-   (func $padded_tag (param $zero i32) (param $len i32) (param $pad i32)
-      (result (ref eq))
-      (if (i32.eq (local.get $len) (i32.const 1))
-         (then (return (ref.i31 (i32.const 0)))))
-      (ref.i31 (i32.add (local.get $zero) (local.get $pad))))
-
    (func $caml_obj_tag (export "caml_obj_tag")
       (param $v (ref eq)) (result (ref eq))
-      (local $len i32)
-      (local $i8 (ref $int8_array)) (local $i16 (ref $int16_array))
-      (local $i32 (ref $int32_array)) (local $f32 (ref $float32_array))
+      (local $tg i32)
       (if (ref.eq (local.get $v) (global.get $null_value))
          (then (return (ref.i31 (i32.const 1010)))))
       (@if $portable-int
@@ -396,69 +442,11 @@
       (if (ref.test (ref i31) (local.get $v))
          (then (return (ref.i31 (i32.const 1000)))))
       ))
-      (drop (block $not_block (result (ref eq))
-         (return
-            (array.get $block
-              (br_on_cast_fail $not_block (ref eq) (ref $block) (local.get $v))
-              (i32.const 0)))))
-      (drop (block $not_mixed (result (ref eq))
-         (return
-            (ref.i31
-               (struct.get $mixed 0
-                  (br_on_cast_fail $not_mixed (ref eq) (ref $mixed)
-                     (local.get $v)))))))
-      (if (ref.test (ref $bytes) (local.get $v))
-         (then (return (ref.i31 (global.get $string_tag)))))
-      (if (ref.test (ref $float) (local.get $v))
-         (then (return (ref.i31 (global.get $float_tag)))))
-      (drop (block $not_i8 (result (ref eq))
-         (local.set $i8
-            (br_on_cast_fail $not_i8 (ref eq) (ref $int8_array) (local.get $v)))
-         (local.set $len (array.len (local.get $i8)))
-         (return_call $padded_tag (i32.const 16) (local.get $len)
-            (array.get $int8_array (local.get $i8)
-               (i32.sub (local.get $len) (i32.const 1))))))
-      (drop (block $not_i16 (result (ref eq))
-         (local.set $i16
-            (br_on_cast_fail $not_i16 (ref eq) (ref $int16_array) (local.get $v)))
-         (local.set $len (array.len (local.get $i16)))
-         (return_call $padded_tag (i32.const 12) (local.get $len)
-            (array.get $int16_array (local.get $i16)
-               (i32.sub (local.get $len) (i32.const 1))))))
-      (drop (block $not_i32 (result (ref eq))
-         (local.set $i32
-            (br_on_cast_fail $not_i32 (ref eq) (ref $int32_array) (local.get $v)))
-         (local.set $len (array.len (local.get $i32)))
-         (return_call $padded_tag (i32.const 2) (local.get $len)
-            (array.get $int32_array (local.get $i32)
-               (i32.sub (local.get $len) (i32.const 1))))))
-      (drop (block $not_f32 (result (ref eq))
-         (local.set $f32
-            (br_on_cast_fail $not_f32 (ref eq) (ref $float32_array)
-               (local.get $v)))
-         (local.set $len (array.len (local.get $f32)))
-         (return_call $padded_tag (i32.const 4) (local.get $len)
-            (i32.reinterpret_f32
-               (array.get $float32_array (local.get $f32)
-                  (i32.sub (local.get $len) (i32.const 1)))))))
-      (if (ref.test (ref array) (local.get $v))
-         (then
-            (if (i32.eqz (array.len (ref.cast (ref array) (local.get $v))))
-               (then (return (ref.i31 (i32.const 0)))))))
-      (if (ref.test (ref $float_array) (local.get $v))
-         (then (return (ref.i31 (global.get $double_array_tag)))))
-      (if (ref.test (ref $int64_array) (local.get $v))
-         (then (return (ref.i31 (i32.const 1)))))
-      (if (ref.test (ref $nativeint_array) (local.get $v))
-         (then (return (ref.i31 (i32.const 9)))))
-      (if (ref.test (ref $int_array) (local.get $v))
-         (then (return (ref.i31 (i32.const 10)))))
-      (if (ref.test (ref $vec128_array) (local.get $v))
-         (then (return (ref.i31 (i32.const 6)))))
+      (local.set $tg (call $wasox_get_tag (local.get $v)))
+      (if (i32.ne (local.get $tg) (global.get $custom_tag))
+         (then (return (ref.i31 (local.get $tg)))))
       (if (call $caml_is_custom (local.get $v))
          (then (return (ref.i31 (global.get $custom_tag)))))
-      (if (call $caml_is_closure (local.get $v))
-         (then (return (ref.i31 (global.get $closure_tag)))))
       (if (call $caml_is_continuation (local.get $v))
          (then (return (ref.i31 (global.get $cont_tag)))))
       (ref.i31 (global.get $abstract_tag)))

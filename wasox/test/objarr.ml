@@ -38,6 +38,8 @@ external geti : int# array -> int -> int# = "%array_safe_get"
 external seti : int# array -> int -> int# -> unit = "%array_safe_set"
 external untag : int -> int# = "%int#_of_int"
 external tag : int# -> int = "%int_of_int#"
+external mkv : int -> int64x2# array = "%makearray_dynamic_uninit"
+external lenv : int64x2# array -> int = "%array_length"
 let () =
   let n = arg () in
   for len = n to n + 3 do
@@ -80,5 +82,8 @@ let () =
     let b = dup a in
     if 0 < len then seti a 0 (untag 9);
     print_int (obj_tag a); print_int (obj_tag b);
-    if 0 < len then print_int (tag (geti b 0))
+    if 0 < len then print_int (tag (geti b 0));
+    let a = mkv len in
+    let b = dup a in
+    print_int (obj_tag a); print_int (obj_tag b); print_int (lenv b)
   done

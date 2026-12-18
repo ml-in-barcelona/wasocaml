@@ -23,7 +23,8 @@ module Backend = struct
     in
     if Sys.getenv_opt "WASOX_DUMP" <> None then
       Format.printf "%a@." Flambda2_terms.Flambda_unit.print r.Flambda2.flambda;
-    Wasox_emit.unit ~output:(prefixname ^ ".wat") r.Flambda2.flambda
+    Wasox_emit.unit ~output:(prefixname ^ ".wat") ~layouts:(prefixname ^ ".wasox")
+      ~code:r.Flambda2.all_code ~reachable:r.Flambda2.reachable_names r.Flambda2.flambda
 end
 
 module C = Optcompile.Make (Backend)
@@ -34,9 +35,10 @@ let () =
   Clflags.set_o3 ();
   let src, output_prefix =
     match List.tl (Array.to_list Sys.argv) with
+    | ["-tag-module"] -> print_string Wasox_runtime.tag_module; exit 0
     | ["-opaque"; src; out] -> Clflags.opaque := true; src, out
     | [src; out] -> src, out
-    | _ -> prerr_endline "usage: wasox.exe [-opaque] SRC OUTPUT_PREFIX"; exit 2
+    | _ -> prerr_endline "usage: wasox.exe [-opaque] SRC OUTPUT_PREFIX | wasox.exe -tag-module"; exit 2
   in
   Clflags.no_cwd := true;
   Clflags.include_dirs := [{ path = Filename.dirname output_prefix; cmx_guaranteed = false }];
