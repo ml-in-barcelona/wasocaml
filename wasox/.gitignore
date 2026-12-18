@@ -1,4 +1,5 @@
 *.cm[iox]
 *.o
 wasox.exe
+env.wasm
 test/_build/

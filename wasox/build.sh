@@ -7,3 +7,4 @@ OPENS="-open Flambda2_bound_identifiers -open Flambda2_identifiers -open Flambda
 "$OX/bin/ocamlopt" -g -w +a-4-9-40-41-42-44-45-58-70 -I +compiler-libs $OPENS \
   ocamlcommon.cmxa ocamlfrontend.cmxa ocamloptcomp.cmxa \
   wasox_runtime.ml wasox_emit.ml driver.ml -o wasox.exe
+wasm-as --enable-gc --enable-reference-types --enable-multivalue env.wat -o env.wasm

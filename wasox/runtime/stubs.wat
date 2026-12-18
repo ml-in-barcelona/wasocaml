@@ -36,17 +36,17 @@
          (ref.i31 (array.len (ref.cast (ref $bytes) (local.get $s))))))
       (drop (call $caml_ml_flush (local.get $ch))))
 
-   (func $print_i64 (export "wasox_print_int") (param $n i64) (result eqref)
+   (func $print_i64 (export "wasox_print_int") (param $n i64) (result (ref eq))
       (call $output
          (call $caml_int64_format (global.get $fmt)
             (call $caml_copy_int64 (local.get $n))))
       (call $output (global.get $newline))
       (ref.i31 (i32.const 0)))
 
-   (func (export "wasox_print_float") (param $f f64) (result eqref)
+   (func (export "wasox_print_float") (param $f f64) (result (ref eq))
       (return_call $print_i64 (i64.reinterpret_f64 (local.get $f))))
 
-   (func (export "wasox_arg") (param eqref) (result i64)
+   (func (export "wasox_arg") (param (ref eq)) (result i64)
       (call $portable_int_val
          (call $caml_int_of_string
             (call $caml_sys_getenv (global.get $arg_var))))))

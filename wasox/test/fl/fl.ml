@@ -356,12 +356,45 @@ let callret_ref () =
   and c2 n acc = c0 n (((acc * 3) + n) land 0xffff) in
   "7\n" ^ string_of_int (c2 10 1)
 
+let statics kexit =
+  let cu = Unit_info.modname (Option.get (Env.get_current_unit ())) in
+  let a = Symbol.create cu (Linkage_name.of_string "fl_a")
+  and b = Symbol.create cu (Linkage_name.of_string "fl_b") in
+  let block fields =
+    Static_const_or_code.create_static_const
+      (Static_const.block Tag.Scannable.zero Immutable Value_only
+         (List.map (fun s -> Simple.With_debuginfo.create s dbg) fields))
+  in
+  let load x i k =
+    prim "f"
+      (P.Unary
+         ( Block_load
+             { kind = Values { tag = Unknown; size = Unknown; field_kind = Any_value };
+               mut = Immutable;
+               field = Target_ocaml_int.of_int width i },
+           x ))
+      k
+  in
+  Expr.create_let
+    (Let.create
+       (Bound_pattern.static
+          (Bound_static.create [ Bound_static.Pattern.block_like a; Bound_static.Pattern.block_like b ]))
+       (Named.create_static_consts
+          (Static_const_group.create [ block [ Simple.symbol b ]; block [ Simple.symbol a; int 7 ] ]))
+       ~body:
+         (load (Simple.symbol a) 0 (fun x ->
+              load x 1 (fun y ->
+                  load (Simple.symbol b) 0 (fun z ->
+                      load z 0 (fun w ->
+                          load w 1 (fun v -> prim "s" (iop Add y v) (fun s -> goto kexit [ s ])))))))
+       ~free_names_of_body:Unknown)
+
 let cases =
   let i f () = string_of_int (f ()) in
   [ "two", two, i two_ref; "three", three, i three_ref; "five", five, i five_ref;
     "kinds", kinds, i kinds_ref; "entry", entry, i entry_ref; "exits", exits, i exits_ref;
     "exn", exn, i exn_ref; "nested", nested, i nested_ref; "swap", swap, i swap_ref;
-    "callret", callret, callret_ref ]
+    "callret", callret, callret_ref; "statics", statics, (fun () -> "14") ]
 
 let rec find_apply e =
   match Expr.descr e with

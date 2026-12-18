@@ -141,12 +141,21 @@ let sanitize s =
       | _ -> '_')
     s
 
+let current_unit = ref None
+
 let symbol_global s =
   let name = "$" ^ sanitize (Linkage_name.to_string (Symbol.linkage_name s)) in
   if not (Hashtbl.mem globals name)
   then (
     Hashtbl.add globals name ();
-    Printf.bprintf buf_globals "  (global %s (mut eqref) (ref.null eq))\n" name);
+    if Symbol.is_predefined_exception s
+    then
+      Printf.bprintf buf_imports "  (import \"env\" \"%s\" (global %s (ref eq)))\n"
+        (Linkage_name.to_string (Symbol.linkage_name s)) name
+    else if
+      not (Compilation_unit.equal (Symbol.compilation_unit s) (Option.get !current_unit))
+    then unsupported "symbol %a from another compilation unit" Symbol.print s
+    else Printf.bprintf buf_globals "  (global %s (mut eqref) (ref.null eq))\n" name);
   name
 
 let code_name code_id =
@@ -222,6 +231,13 @@ let fresh_label prefix =
 
 let ins st fmt = Printf.kbprintf (fun b -> Buffer.add_char b '\n') st.b fmt
 
+let null_value st =
+  if not (Hashtbl.mem globals "$null")
+  then (
+    Hashtbl.add globals "$null" ();
+    Printf.bprintf buf_imports "  (import \"env\" \"null\" (global $null (ref eq)))\n");
+  ins st "global.get $null"
+
 let bind_var st env v repr =
   let name = fresh_local st (sanitize (Variable.name v)) repr in
   name, { env with vars = Variable.Map.add v (name, repr) env.vars }
@@ -268,7 +284,7 @@ let push_const st (c : Reg_width_const.t) =
   | Naked_int32 i -> ins st "i32.const %ld" i
   | Naked_int64 i -> ins st "i64.const %Ld" i
   | Naked_nativeint i -> ins st "i64.const %Ld" (Targetint_32_64.to_int64 i)
-  | Null -> ins st "ref.null eq"
+  | Null -> null_value st
   | _ -> unsupported "constant %a" Reg_width_const.print c
 
 let simple_repr env s =
@@ -553,46 +569,65 @@ let num_conv st (src : K.Standard_int_or_float.t)
   | _ -> ());
   rd
 
-let box_type (b : K.Boxable_number.t) =
-  match b with
-  | Naked_float -> "$float", F64
-  | Naked_float32 -> "$float32", F32
-  | Naked_int32 -> "$int32", I32
-  | Naked_int64 -> "$int64", I64
-  | Naked_nativeint -> "$nativeint", I64
-  | Naked_vec128 -> "$vec128", V128
-  | Naked_vec256 | Naked_vec512 | Naked_mask ->
-    unsupported "boxed vectors wider than 128 bits"
-
-let to_uniform st r =
-  match r with
-  | Ref -> ()
-  | Int -> ins st "call $box_int"
-  | F64 -> ins st "struct.new $float"
-  | F32 -> ins st "struct.new $float32"
-  | I32 -> ins st "struct.new $int32"
-  | I64 -> ins st "struct.new $int64"
-  | V128 -> ins st "struct.new $vec128"
-
-let of_uniform st r =
-  let unbox ty =
-    ins st "ref.cast (ref %s)" ty;
-    ins st "struct.get %s 0" ty
-  in
-  match r with
-  | Ref -> ()
-  | Int -> ins st "call $unbox_int"
-  | F64 -> unbox "$float"
-  | F32 -> unbox "$float32"
-  | I32 -> unbox "$int32"
-  | I64 -> unbox "$int64"
-  | V128 -> unbox "$vec128"
+let pending_symbols = ref Symbol.Set.empty
+let forward_fields : (Symbol.t * int * Symbol.t) list ref = ref []
 
 let once name f =
   if not (Hashtbl.mem on_demand name)
   then (
     Hashtbl.add on_demand name ();
     f ())
+
+let box_type (b : K.Boxable_number.t) =
+  match b with
+  | Naked_float -> "$float", F64, None
+  | Naked_float32 -> "$float32", F32, Some "float32_ops"
+  | Naked_int32 -> "$int32", I32, Some "int32_ops"
+  | Naked_int64 -> "$int64", I64, Some "int64_ops"
+  | Naked_nativeint -> "$int64", I64, Some "nativeint_ops"
+  | Naked_vec128 -> "$vec128", V128, None
+  | Naked_vec256 | Naked_vec512 | Naked_mask ->
+    unsupported "boxed vectors wider than 128 bits"
+
+let box st (ty, r, ops) =
+  match ops with
+  | None -> ins st "struct.new %s" ty
+  | Some ops ->
+    let f = "$box_" ^ ops in
+    once f (fun () ->
+        Printf.bprintf buf_imports
+          "  (import \"env\" \"%s\" (global $%s (ref $custom_operations)))\n" ops ops;
+        Printf.bprintf buf_funcs
+          "  (func %s (param %s) (result (ref eq))\n\
+          \    (struct.new %s (global.get $%s) (local.get 0)))\n"
+          f (wasm_type r) ty ops);
+    ins st "call %s" f
+
+let unbox st (ty, _, ops) =
+  ins st "ref.cast (ref %s)" ty;
+  ins st "struct.get %s %d" ty (if ops = None then 0 else 1)
+
+let uniform_box : repr -> _ = function
+  | Ref | Int -> assert false
+  | F64 -> box_type Naked_float
+  | F32 -> box_type Naked_float32
+  | I32 -> box_type Naked_int32
+  | I64 -> box_type Naked_int64
+  | V128 -> box_type Naked_vec128
+
+let to_uniform st r =
+  match r with
+  | Ref -> ()
+  | Int -> ins st "call $box_int"
+  | _ -> box st (uniform_box r)
+
+let of_uniform st r =
+  match r with
+  | Ref -> ()
+  | Int -> ins st "call $unbox_int"
+  | _ -> unbox st (uniform_box r)
+
+let non_null st r = if r = Ref then ins st "ref.as_non_null"
 
 let repeat n s = String.concat "" (List.init n (fun _ -> s))
 
@@ -722,12 +757,12 @@ let curry_function n =
         \        (local.set $f (struct.get $pap 1 (local.get $p)))\n\
         \        (local.set $len (array.len (struct.get $pap 2 (local.get $p))))\n\
         \        (local.set $args\n\
-        \          (array.new $block (local.get $x) (i32.add (local.get $len) (i32.const 1))))\n\
+        \          (array.new $block (ref.as_non_null (local.get $x)) (i32.add (local.get $len) (i32.const 1))))\n\
         \        (array.copy $block $block (local.get $args) (i32.const 0)\n\
         \          (struct.get $pap 2 (local.get $p)) (i32.const 0) (local.get $len)))\n\
         \      (else\n\
         \        (local.set $f (ref.cast (ref $closure) (local.get $c)))\n\
-        \        (local.set $args (array.new_fixed $block 1 (local.get $x)))))\n\
+        \        (local.set $args (array.new_fixed $block 1 (ref.as_non_null (local.get $x))))))\n\
         \    (if (i32.eq (array.len (local.get $args)) (i32.const %d))\n\
         \      (then\n\
         \        (return_call_ref $fun_%d%s (local.get $f)\n\
@@ -822,16 +857,21 @@ let primitive st env (p : P.t) : repr option =
     push_simple st env x Int;
     Some Int
   | Unary (Opaque_identity _, x) -> Some (push_simple_raw st env x)
-  | Unary (Unbox_number b, x) ->
-    let ty, r = box_type b in
+  | Unary (String_length _, x) ->
     push_simple st env x Ref;
-    ins st "ref.cast (ref %s)" ty;
-    ins st "struct.get %s 0" ty;
+    ins st "ref.cast (ref $bytes)";
+    ins st "array.len";
+    ins st "i64.extend_i32_u";
+    Some Int
+  | Unary (Unbox_number b, x) ->
+    let (_, r, _) as bt = box_type b in
+    push_simple st env x Ref;
+    unbox st bt;
     Some r
   | Unary (Box_number (b, _), x) ->
-    let ty, r = box_type b in
+    let (_, r, _) as bt = box_type b in
     push_simple st env x r;
-    ins st "struct.new %s" ty;
+    box st bt;
     Some Ref
   | Unary (Block_load { kind; field; _ }, x) -> (
     push_simple st env x Ref;
@@ -868,6 +908,12 @@ let primitive st env (p : P.t) : repr option =
     ins st "ref.cast (ref %s)" l.cty;
     ins st "struct.get %s %d" l.cty (Function_slot.Map.find move_to l.ffields);
     Some Ref
+  | Unary (Is_null, x) ->
+    push_simple st env x Ref;
+    null_value st;
+    ins st "ref.eq";
+    bool_of_i32 st;
+    Some Int
   | Unary (Is_int _, x) -> (
     match simple_repr env x with
     | Int ->
@@ -939,6 +985,7 @@ let primitive st env (p : P.t) : repr option =
       ins st "ref.cast (ref %s)" ty;
       ins st "i32.const %d" i;
       push_simple st env v (if ty = "$block" then Ref else r);
+      if ty = "$block" then non_null st Ref;
       ins st "array.set %s" ty;
       unit_value st;
       Some Ref
@@ -996,6 +1043,7 @@ let primitive st env (p : P.t) : repr option =
     let r = set_repr sk in
     push_simple st env v r;
     coerce st ~from:r ~to_:elt;
+    non_null st elt;
     ins st "array.set %s" ty;
     unit_value st;
     Some Ref
@@ -1003,7 +1051,7 @@ let primitive st env (p : P.t) : repr option =
   | Variadic ((Begin_region _ | Begin_try_region _), _) -> None
   | Variadic (Make_block (Values (tag, _), _, _), fields) ->
     ins st "(ref.i31 (i32.const %d))" (Tag.to_int (Tag.Scannable.to_tag tag));
-    List.iter (fun f -> push_simple st env f Ref) fields;
+    List.iter (fun f -> push_simple st env f Ref; non_null st Ref) fields;
     ins st "array.new_fixed $block %d" (List.length fields + 1);
     Some Ref
   | Variadic (Make_block (Naked_floats, _, _), fields) ->
@@ -1023,7 +1071,7 @@ let primitive st env (p : P.t) : repr option =
     let ty, elt, off = array_type ak in
     if off = 1 then ins st "(ref.i31 (i32.const 0))";
     push_padded_array st ty elt (List.length elts + off) (fun () ->
-        List.iter (fun e -> push_simple st env e elt) elts);
+        List.iter (fun e -> push_simple st env e elt; non_null st elt) elts);
     Some Ref
 
 let set_params st env args params =
@@ -1140,6 +1188,7 @@ and let_expr st env l =
         expr st env body)
 
 and static_consts st env bound_static consts =
+  pending_symbols := Bound_static.symbols_being_defined bound_static;
   Static_const_group.match_against_bound_static consts bound_static ~init:()
     ~code:(fun () code_id code -> register_code code_id code)
     ~deleted_code:(fun () _ -> ())
@@ -1153,9 +1202,23 @@ and static_consts st env bound_static consts =
         (List.map
            (fun (_, sym) ->
              let g = symbol_global sym in
-             (fun () -> ins st "global.set %s" g), fun () -> ins st "global.get %s" g)
+             ( (fun () ->
+                 ins st "global.set %s" g;
+                 pending_symbols := Symbol.Set.remove sym !pending_symbols),
+               fun () -> ins st "global.get %s" g ))
            (Function_slot.Lmap.bindings closure_symbols)))
     ~block_like:(fun () sym const -> static_block st env sym const);
+  List.iter
+    (fun (sym, i, field) ->
+      ins st "global.get %s" (symbol_global sym);
+      ins st "ref.cast (ref $block)";
+      ins st "i32.const %d" i;
+      ins st "global.get %s" (symbol_global field);
+      ins st "ref.as_non_null";
+      ins st "array.set $block")
+    (List.rev !forward_fields);
+  forward_fields := [];
+  pending_symbols := Symbol.Set.empty;
   env
 
 and alloc_closures st env soc targets =
@@ -1178,6 +1241,9 @@ and alloc_closures st env soc targets =
       List.iter
         (fun (v, (_, r)) ->
           match Value_slot.Map.find_opt v value_slots with
+          | Some x when Option.fold ~none:false ~some:(fun (s, _) -> Symbol.Set.mem s !pending_symbols)
+                          (Simple.must_be_symbol x) ->
+            unsupported "a closure that captures a symbol defined later in its static group"
           | Some x -> push_simple st env x r
           | None -> push_dummy st r)
         (Value_slot.Map.bindings l.vfields);
@@ -1201,7 +1267,19 @@ and alloc_closures st env soc targets =
     closures
 
 and static_block st env sym (const : Static_const.t) =
-  let set () = ins st "global.set %s" (symbol_global sym) in
+  let set () =
+    ins st "global.set %s" (symbol_global sym);
+    pending_symbols := Symbol.Set.remove sym !pending_symbols
+  in
+  let push_field i f =
+    match Simple.must_be_symbol (Simple.With_debuginfo.simple f) with
+    | Some (s, _) when Symbol.Set.mem s !pending_symbols ->
+      forward_fields := (sym, i + 1, s) :: !forward_fields;
+      ins st "(ref.i31 (i32.const 0))"
+    | _ ->
+      push_simple st env (Simple.With_debuginfo.simple f) Ref;
+      non_null st Ref
+  in
   let or_var : 'a. 'a Or_variable.t -> repr -> ('a -> unit) -> unit =
    fun x r push ->
     match x with
@@ -1211,9 +1289,7 @@ and static_block st env sym (const : Static_const.t) =
   match const with
   | Block (tag, _, _, fields) ->
     ins st "(ref.i31 (i32.const %d))" (Tag.to_int (Tag.Scannable.to_tag tag));
-    List.iter
-      (fun f -> push_simple st env (Simple.With_debuginfo.simple f) Ref)
-      fields;
+    List.iteri push_field fields;
     ins st "array.new_fixed $block %d" (List.length fields + 1);
     set ()
   | Boxed_float x ->
@@ -1224,11 +1300,11 @@ and static_block st env sym (const : Static_const.t) =
     set ()
   | Boxed_int64 x ->
     or_var x I64 (fun i -> ins st "i64.const %Ld" i);
-    ins st "struct.new $int64";
+    box st (box_type Naked_int64);
     set ()
   | Boxed_int32 x ->
     or_var x I32 (fun i -> ins st "i32.const %ld" i);
-    ins st "struct.new $int32";
+    box st (box_type Naked_int32);
     set ()
   | Immutable_string s ->
     String.iter (fun c -> ins st "i32.const %d" (Char.code c)) s;
@@ -1245,9 +1321,7 @@ and static_block st env sym (const : Static_const.t) =
     set ()
   | Immutable_value_array fields ->
     ins st "(ref.i31 (i32.const 0))";
-    List.iter
-      (fun f -> push_simple st env (Simple.With_debuginfo.simple f) Ref)
-      fields;
+    List.iteri push_field fields;
     ins st "array.new_fixed $block %d" (List.length fields + 1);
     set ()
   | Empty_array k ->
@@ -1513,17 +1587,21 @@ and apply st env a =
       in
       let params = reprs_of_arity (Apply_expr.args_arity a) in
       let results = reprs_of_arity (Apply_expr.return_arity a) in
-      push_args st env args (repr_opts_of_arity (Apply_expr.args_arity a));
+      List.iter2
+        (fun x r ->
+          Option.iter (fun r -> push_simple st env x r; non_null st r) r)
+        args (repr_opts_of_arity (Apply_expr.args_arity a));
       let fname = "$" ^ sanitize name in
+      let import_type r = if r = Ref then "(ref eq)" else wasm_type r in
       if not (List.mem name Wasox_runtime.provided || Hashtbl.mem imports name)
       then (
         Hashtbl.add imports name ();
         Printf.bprintf buf_imports "  (import \"env\" \"%s\" (func %s%s%s))\n" name
           fname
           (String.concat ""
-             (List.map (fun r -> " (param " ^ wasm_type r ^ ")") params))
+             (List.map (fun r -> " (param " ^ import_type r ^ ")") params))
           (String.concat ""
-             (List.map (fun r -> " (result " ^ wasm_type r ^ ")") results)));
+             (List.map (fun r -> " (result " ^ import_type r ^ ")") results)));
       "call " ^ fname, results, false, None
     | _ -> unsupported "indirect, method and effect calls"
   in
@@ -1704,6 +1782,7 @@ let rec collect e =
 
 let unit ~output flambda_unit =
   reset ();
+  current_unit := Some (Symbol.compilation_unit (Flambda_unit.module_symbol flambda_unit));
   collect (Flambda_unit.body flambda_unit);
   layout_closures ();
   let st = { b = Buffer.create 4096; locals = []; counter = 0 } in
