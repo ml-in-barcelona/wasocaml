@@ -1,8 +1,21 @@
 let provided =
-  [ "caml_make_vect"; "caml_make_unboxed_float64_vect"; "caml_make_unboxed_int64_vect" ]
+  [ "caml_make_vect"; "caml_make_unboxed_float64_vect"; "caml_make_unboxed_int64_vect";
+    "caml_fresh_oo_id"; "caml_make_untagged_int_vect"; "caml_make_unboxed_nativeint_vect";
+    "caml_make_unboxed_int32_vect"; "caml_make_unboxed_float32_vect";
+    "caml_make_untagged_int16_vect"; "caml_make_untagged_int8_vect" ]
+
+let padded =
+  [ "$int8_array", 8, 16, "caml_make_untagged_int8_vect";
+    "$int16_array", 4, 12, "caml_make_untagged_int16_vect";
+    "$int32_array", 2, 2, "caml_make_unboxed_int32_vect";
+    "$float32_array", 2, 4, "caml_make_unboxed_float32_vect" ]
+
+let pad_of ty =
+  if ty = "$float32_array" then "f32.reinterpret_i32", "i32.reinterpret_f32" else "", ""
 
 let types =
   {|  (type $mixed (sub (struct (field i32))))
+  (type $apply1 (func (param eqref eqref) (result eqref eqref)))
   (rec
     (type $block (array (mut eqref)))
     (type $bytes (array (mut i8)))
@@ -18,16 +31,19 @@ let types =
     (type $int_array (array (mut i64)))
     (type $int64_array (array (mut i64)))
     (type $int32_array (array (mut i32)))
+    (type $int16_array (array (mut i32)))
+    (type $int8_array (array (mut i32)))
+    (type $nativeint_array (array (mut i64)))
     (type $vec128_array (array (mut v128)))
-    (type $closure (struct)))
+    (type $closure (sub (struct (field (ref $apply1)))))
+    (type $pap (sub final $closure
+      (struct (field (ref $apply1)) (field (ref $closure)) (field (ref $block))))))
 |}
 
 let imports = ""
 
 let funcs =
-  {|  (func $norm63 (param $x i64) (result i64)
-    (i64.shr_s (i64.shl (local.get $x) (i64.const 1)) (i64.const 1)))
-  (func $box_int (param $x i64) (result eqref)
+  {|  (func $box_int (param $x i64) (result eqref)
     (if (result eqref)
       (i64.lt_u (i64.add (local.get $x) (i64.const 0x40000000)) (i64.const 0x80000000))
       (then (ref.i31 (i32.wrap_i64 (local.get $x))))
@@ -58,15 +74,54 @@ let funcs =
     (if (ref.test (ref $mixed) (local.get $x))
       (then (return (struct.get $mixed 0 (ref.cast (ref $mixed) (local.get $x))))))
     (if (ref.test (ref $float) (local.get $x)) (then (return (i32.const 253))))
-    (if (ref.test (ref $float_array) (local.get $x)) (then (return (i32.const 254))))
     (if (ref.test (ref $bytes) (local.get $x)) (then (return (i32.const 252))))
+    (if (ref.test (ref $closure) (local.get $x)) (then (return (i32.const 247))))
+|}
+  ^ String.concat ""
+      (List.map
+         (fun (ty, _, zero, _) ->
+           Printf.sprintf
+             {|    (if (ref.test (ref %s) (local.get $x))
+      (then
+        (return
+          (if (result i32)
+            (i32.eq (array.len (ref.cast (ref %s) (local.get $x))) (i32.const 1))
+            (then (i32.const 0))
+            (else (i32.add (i32.const %d) (call %s_pad (ref.cast (ref %s) (local.get $x)))))))))
+|}
+             ty ty zero ty ty)
+         padded)
+  ^ {|    (if (ref.test (ref array) (local.get $x))
+      (then (if (i32.eqz (array.len (ref.cast (ref array) (local.get $x))))
+        (then (return (i32.const 0))))))
+    (if (ref.test (ref $float_array) (local.get $x)) (then (return (i32.const 254))))
+    (if (ref.test (ref $int64_array) (local.get $x)) (then (return (i32.const 1))))
+    (if (ref.test (ref $nativeint_array) (local.get $x)) (then (return (i32.const 9))))
+    (if (ref.test (ref $vec128_array) (local.get $x)) (then (return (i32.const 6))))
+    (if (ref.test (ref $int_array) (local.get $x)) (then (return (i32.const 10))))
     (i32.const 255))
   (func $array_length (param $x eqref) (result i64)
-    (if (result i64) (ref.test (ref $float_array) (local.get $x))
-      (then (i64.extend_i32_u (array.len (ref.cast (ref $float_array) (local.get $x)))))
-      (else
-        (i64.extend_i32_u
-          (i32.sub (array.len (ref.cast (ref $block) (local.get $x))) (i32.const 1))))))
+    (if (ref.test (ref $block) (local.get $x))
+      (then
+        (return
+          (i64.extend_i32_u
+            (i32.sub (array.len (ref.cast (ref $block) (local.get $x))) (i32.const 1))))))
+|}
+  ^ String.concat ""
+      (List.map
+         (fun (ty, width, _, _) ->
+           Printf.sprintf
+             {|    (if (ref.test (ref %s) (local.get $x))
+      (then
+        (return
+          (i64.extend_i32_u
+            (i32.div_u
+              (i32.sub (array.len (ref.cast (ref %s) (local.get $x))) (i32.const 1))
+              (i32.const %d))))))
+|}
+             ty ty width)
+         padded)
+  ^ {|    (i64.extend_i32_u (array.len (ref.cast (ref array) (local.get $x)))))
   (func $caml_make_vect (param $len eqref) (param $init eqref) (result eqref)
     (local $n i32) (local $a (ref $block))
     (local.set $n (i32.wrap_i64 (call $unbox_int (local.get $len))))
@@ -84,5 +139,38 @@ let funcs =
     (array.new_default $float_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
   (func $caml_make_unboxed_int64_vect (param $len eqref) (result eqref)
     (array.new_default $int64_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
-  (func $raise_unsupported (unreachable))
+  (func $caml_make_untagged_int_vect (param $len eqref) (result eqref)
+    (array.new_default $int_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
+  (func $caml_make_unboxed_nativeint_vect (param $len eqref) (result eqref)
+    (array.new_default $nativeint_array (i32.wrap_i64 (call $unbox_int (local.get $len)))))
+|}
+  ^ String.concat ""
+      (List.map
+         (fun (ty, width, _, make) ->
+           let to_elt, of_elt = pad_of ty in
+           Printf.sprintf
+             {|  (func %s_pad (param $a (ref %s)) (result i32)
+    (array.get %s (local.get $a) (i32.sub (array.len (local.get $a)) (i32.const 1)))
+    %s)
+  (func %s_length (param $a (ref %s)) (result i32)
+    (i32.sub (i32.sub (array.len (local.get $a)) (i32.const 1)) (call %s_pad (local.get $a))))
+  (func $%s (param $len eqref) (result eqref)
+    (local $n i32) (local $p i32) (local $a (ref %s))
+    (local.set $n (i32.wrap_i64 (call $unbox_int (local.get $len))))
+    (local.set $p (i32.and (i32.sub (i32.const 0) (local.get $n)) (i32.const %d)))
+    (local.set $a
+      (array.new_default %s (i32.add (i32.add (local.get $n) (local.get $p)) (i32.const 1))))
+    (local.get $a) (i32.add (local.get $n) (local.get $p)) (local.get $p) %s
+    (array.set %s)
+    (local.get $a))
+|}
+             ty ty ty of_elt ty ty ty make ty (width - 1) ty to_elt ty)
+         padded)
+  ^ {|
+
+  (func $closure_deleted (type $apply1) (unreachable))
+  (global $oo_id (mut i32) (i32.const 0))
+  (func $caml_fresh_oo_id (param eqref) (result eqref)
+    (global.set $oo_id (i32.add (global.get $oo_id) (i32.const 1)))
+    (ref.i31 (global.get $oo_id)))
 |}

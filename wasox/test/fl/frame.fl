@@ -1,0 +1,6 @@
+goto kprint (0)
+  where kprint (r : imm tagged) =
+    let u = %untag_imm (r) in
+    apply ccall noalloc &toplevel ($`*extern*`.wasox_print_int : imm -> val) (u) -> kdone * exn
+  where kdone (x) =
+    goto ret (0)
