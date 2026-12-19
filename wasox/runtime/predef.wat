@@ -67,7 +67,7 @@
       (drop (call $caml_register_global_by_index (local.get $exn)
          (ref.i31 (local.get $i)))))
 
-   (func $init
+   (func (export "wasox_init_predef")
       (call $register (global.get $exn_Out_of_memory) (global.get $name_Out_of_memory) (i32.const 0))
       (call $register (global.get $exn_Sys_error) (global.get $name_Sys_error) (i32.const 1))
       (call $register (global.get $exn_Failure) (global.get $name_Failure) (i32.const 2))
@@ -80,6 +80,4 @@
       (call $register (global.get $exn_Sys_blocked_io) (global.get $name_Sys_blocked_io) (i32.const 9))
       (call $register (global.get $exn_Assert_failure) (global.get $name_Assert_failure) (i32.const 10))
       (call $register (global.get $exn_Undefined_recursive_module) (global.get $name_Undefined_recursive_module) (i32.const 11))
-      (call $register (global.get $exn_Out_of_fibers) (global.get $name_Out_of_fibers) (i32.const 12)))
-
-   (start $init))
+      (call $register (global.get $exn_Out_of_fibers) (global.get $name_Out_of_fibers) (i32.const 12))))

@@ -2025,7 +2025,7 @@ let rec collect e =
           (Continuation_handlers.to_map conts))
   | Apply _ | Apply_cont _ | Switch _ | Invalid _ -> ()
 
-let registrations () =
+let registrations unit_name =
   let mixed = List.sort compare (Hashtbl.fold (fun n tys acc -> (n, tys) :: acc) mixed_types []) in
   let arities =
     Hashtbl.fold
@@ -2039,7 +2039,7 @@ let registrations () =
       on_demand []
     |> List.sort compare
   in
-  let h = Buffer.create 256 and b = Buffer.create 1024 and calls = Buffer.create 256 in
+  let h = Buffer.create 256 and b = Buffer.create 1024 in
   if mixed <> []
   then (
     Buffer.add_string h
@@ -2069,7 +2069,9 @@ let registrations () =
         Printf.bprintf b "      (return (local.get $d%d))))\n" i)
       mixed;
     Buffer.add_string b "    (ref.null eq))\n";
-    Buffer.add_string calls "    (call $wasox_register_copy (ref.func $copy_mixed))\n");
+    Printf.bprintf b
+      "  (func (export \"%s.register_copy\") (call $wasox_register_copy (ref.func $copy_mixed)))\n"
+      unit_name);
   if arities <> []
   then (
     Buffer.add_string h
@@ -2083,8 +2085,10 @@ let registrations () =
         Printf.bprintf b "    (if (ref.test (ref %s) (local.get $v)) (then (return (i32.const %d))))\n" cl k)
       arities;
     Buffer.add_string b "    (i32.const 0))\n";
-    Buffer.add_string calls "    (call $wasox_register_arity (ref.func $closure_arity))\n");
-  Buffer.contents h, Buffer.contents b, Buffer.contents calls
+    Printf.bprintf b
+      "  (func (export \"%s.register_arity\") (call $wasox_register_arity (ref.func $closure_arity)))\n"
+      unit_name);
+  Buffer.contents h, Buffer.contents b
 
 let unit ~output ~layouts ~code ~reachable flambda_unit =
   reset ();
@@ -2108,7 +2112,8 @@ let unit ~output ~layouts ~code ~reachable flambda_unit =
   in
   expr st env (Flambda_unit.body flambda_unit);
   import_ocaml_exception ();
-  let reg_decls, reg_funcs, reg_calls = registrations () in
+  let unit_name = Linkage_name.to_string (Symbol.linkage_name (Flambda_unit.module_symbol flambda_unit)) in
+  let reg_decls, reg_funcs = registrations unit_name in
   let oc = open_out_bin output in
   output_string oc "(module\n";
   output_string oc Wasox_runtime.types;
@@ -2128,11 +2133,10 @@ let unit ~output ~layouts ~code ~reachable flambda_unit =
   output_string oc "  )\n";
   Printf.fprintf oc
     "  (func (export \"%s.init\") (local $e eqref)\n\
-    %s\    call $init\n\
+    \    call $init\n\
     \    local.set $e\n\
     \    drop\n\
     \    (throw $ocaml_exception (br_on_null 0 (local.get $e))))\n"
-    (Linkage_name.to_string (Symbol.linkage_name (Flambda_unit.module_symbol flambda_unit)))
-    reg_calls;
+    unit_name;
   output_string oc ")\n";
   close_out oc
